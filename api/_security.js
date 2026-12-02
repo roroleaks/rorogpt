@@ -281,8 +281,11 @@ export function checkAuth(req, res) {
  * ==========================================================
  * 3b. SIGNED, IP-BOUND BROWSER SESSIONS
  * ==========================================================
- * Issued by /api/session to the web app; HttpOnly cookie, HMAC-SHA256 signed, expires in 12h, and
- * bound to a hash of the client IP so a harvested cookie cannot be replayed from other machines.
+ * Issued by /api/session to the web app; HttpOnly cookie, HMAC-SHA256 signed, expires in 12h.
+ * Deliberately NOT bound to the client IP: many real users (iCloud Private Relay, multi-exit VPNs, carrier
+ * NAT pools) reach the server from different networks on consecutive requests, and a script can mint its
+ * own session anyway. Abuse is bounded by the issuance rate limit and the per-IP daily budgets below,
+ * which use the platform-verified client IP (x-vercel-forwarded-for cannot be spoofed by clients).
  */
 export const SESSION_COOKIE = "roro_session";
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -300,9 +303,7 @@ function b64url(buf) {
   return Buffer.from(buf).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
-// Sessions are bound to the client's NETWORK (IPv4 /24, IPv6 /48), not the exact address: carrier-grade
-// NAT, corporate proxy pools and IPv6 privacy addresses rotate the exact IP between requests, but a cookie
-// replayed from a different network is still rejected.
+// Client network prefix (IPv4 /24, IPv6 /48) — reported back to the caller for diagnostics only.
 export function networkPrefix(ip) {
   let a = String(ip || "").trim().toLowerCase();
   if (a.startsWith("::ffff:") && net.isIPv4(a.slice(7))) a = a.slice(7);
@@ -317,12 +318,10 @@ export function networkPrefix(ip) {
   return a;
 }
 
-function ipTag(ip) {
-  return crypto.createHmac("sha256", getSessionSecret()).update("net|" + networkPrefix(ip)).digest("hex").slice(0, 16);
-}
+
 
 export function createSessionToken(ip, now = Date.now()) {
-  const payload = b64url(JSON.stringify({ v: 1, exp: now + SESSION_TTL_MS, ip: ipTag(ip), n: crypto.randomBytes(8).toString("hex") }));
+  const payload = b64url(JSON.stringify({ v: 2, exp: now + SESSION_TTL_MS, n: crypto.randomBytes(8).toString("hex") }));
   const sig = b64url(crypto.createHmac("sha256", getSessionSecret()).update(payload).digest());
   return `${payload}.${sig}`;
 }
@@ -350,8 +349,7 @@ export function verifySessionToken(token, ip, now = Date.now()) {
   } catch {
     return false;
   }
-  if (!data || data.v !== 1 || typeof data.exp !== "number" || data.exp < now) return false;
-  return data.ip === ipTag(ip);
+  return Boolean(data && data.v === 2 && typeof data.exp === "number" && data.exp >= now);
 }
 
 export function verifySession(req) {

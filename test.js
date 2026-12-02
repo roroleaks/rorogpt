@@ -5359,19 +5359,23 @@ async function runTests() {
         const cookie = setCookie.split(";")[0];
         const ok = mk({ model: "openai/gpt-oss-20b", messages: [{ role: "user", content: "hi" }] }, baseHeaders("203.0.113.7", { cookie }));
         assert(sec.checkAuth(ok.req, ok.res) === true && ok.req.serverFunded === true, "Audit 23.13: Valid session from the same IP is accepted as server-funded");
-        const replay = mk({}, baseHeaders("198.51.100.9", { cookie }));
-        assert(sec.checkAuth(replay.req, replay.res) === false, "Audit 23.13: Session cookie replayed from a different network is rejected");
-        const rotated = mk({}, baseHeaders("203.0.113.200", { cookie }));
-        assert(sec.checkAuth(rotated.req, rotated.res) === true, "Audit 23.13: Session survives an address change within the same /24 (CGNAT, proxy pools)");
+        const roaming = mk({}, baseHeaders("198.51.100.9", { cookie }));
+        assert(sec.checkAuth(roaming.req, roaming.res) === true, "Audit 23.13: Session keeps working when the visitor's network changes (Private Relay, VPN exits, carrier NAT)");
         assert(sec.networkPrefix("2001:db8:abcd:12::1") === sec.networkPrefix("2001:db8:abcd:ffff::99") && sec.networkPrefix("2001:db8:abcd::1") !== sec.networkPrefix("2001:db8:abce::1"), "Audit 23.13: IPv6 sessions bound to the /48 network");
         assert(sec.networkPrefix("::ffff:203.0.113.7") === "203.0.113.0/24", "Audit 23.13: IPv4-mapped IPv6 normalised to its IPv4 /24");
         const tampered = cookie.replace(/.$/, c => (c === "A" ? "B" : "A"));
         const bad = mk({}, baseHeaders("203.0.113.7", { cookie: tampered }));
         assert(sec.checkAuth(bad.req, bad.res) === false, "Audit 23.13: Tampered session signature is rejected");
         assert(sec.verifySessionToken(sec.createSessionToken("1.2.3.4", Date.now() - sec.SESSION_TTL_MS - 1000), "1.2.3.4") === false, "Audit 23.13: Expired session is rejected");
+        assert(sec.verifySessionToken("eyJ2IjoyLCJleHAiOjk5OTk5OTk5OTk5OTl9.forged", "1.2.3.4") === false, "Audit 23.13: Self-made (unsigned) session token is rejected");
         // user's own key bypasses session & budget
         const own = mk({ apiKey: "gsk_userownkey1234567890" }, baseHeaders("203.0.113.7"));
         assert(sec.checkAuth(own.req, own.res) === true && !own.req.serverFunded, "Audit 23.13: Requests with the user's own key need no session and are not charged to the shared budget");
+        // On Vercel the platform-verified client IP wins over a client-supplied X-Forwarded-For
+        process.env.VERCEL = "1";
+        const spoof = mk({}, { "x-forwarded-for": "6.6.6.6", "x-vercel-forwarded-for": "203.0.113.7" });
+        assert(sec.getClientIp(spoof.req) === "203.0.113.7", "Audit 23.13: Spoofed X-Forwarded-For cannot change the IP used for daily budgets on Vercel");
+        delete process.env.VERCEL;
         // daily budget
         process.env.DAILY_REQUESTS_PER_IP = "2"; process.env.DAILY_TOKENS_PER_IP = "1000000";
         let upstreamCalls = 0;

@@ -136,8 +136,8 @@ RoroGPT includes a hardened access boundary designed to prevent abuse and proxy 
 
 ### 3b. Shared Free-Quota Protection (no token required for visitors)
 - Provider free tiers have **per-organization daily quotas shared by every visitor**. The `Origin` header can be forged by scripts, so it no longer grants access on its own.
-- The web app obtains a **signed, IP-bound, HttpOnly session** from `/api/session` (12 h, HMAC-SHA256 with `APP_SESSION_SECRET`) and renews it automatically. A copied cookie does not work from another IP.
-- Each IP gets a **daily allowance** of server-funded usage (`DAILY_REQUESTS_PER_IP`, default 200; `DAILY_TOKENS_PER_IP`, default ~60K), so one visitor or script cannot exhaust the shared quota. Resets at 00:00 UTC.
+- The web app obtains a **signed, expiring, HttpOnly session** from `/api/session` (12 h, HMAC-SHA256 with `APP_SESSION_SECRET`) and renews it automatically. Self-made or tampered tokens are rejected; issuance is rate-limited per IP.
+- Each IP (as verified by Vercel — a spoofed `X-Forwarded-For` is ignored) gets a **daily allowance** of server-funded usage (`DAILY_REQUESTS_PER_IP`, default 200; `DAILY_TOKENS_PER_IP`, default ~60K), so one visitor or script cannot exhaust the shared quota. Resets at 00:00 UTC.
 - Limitation: counters are in-memory per serverless instance. For a hard guarantee, set `APP_API_TOKEN` (private instance) or use a shared store.
 
 ### 4. Hardened Security Headers
