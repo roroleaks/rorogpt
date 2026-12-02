@@ -5273,6 +5273,29 @@ async function runTests() {
       assert(big.res.getStatus() === 413 && bigErr.includes("14,025 tokens") && bigErr.includes("7,000 tokens per minute"), "Audit 23.5b: 413 token-cap error states requested vs allowed tokens");
       assert(!bigErr.includes("org_") && !bigErr.includes("Gemini 3.6 Flash"), "Audit 23.5b: No org ID leak and no tip pointing to a model that may be unavailable");
 
+      // 23.5c Gemini "high demand" 503: array-shaped error parsed; one retry on the free Flash-Lite model
+      {
+        process.env.GEMINI_API_KEY = "AQ.test_gemini_key_for_suite_only";
+        const geminiCalls = [];
+        setChatFetchAdapter(async (url, init) => {
+          const b = JSON.parse(init.body); geminiCalls.push(b.model);
+          if (b.model !== "gemini-3.5-flash-lite") return new Response(JSON.stringify([{ error: { code: 503, message: "This model is currently experiencing high demand. Spikes in demand are usually temporary.", status: "UNAVAILABLE" } }]), { status: 503, headers: { "content-type": "application/json" } });
+          return sse([`data: {"model":"gemini-3.5-flash-lite","choices":[{"delta":{"content":"Tokyo"}}]}\n\n`]);
+        });
+        const g = mk({ model: "gemini-3.8-flash", provider: "gemini", messages: [{ role: "user", content: "capital of Japan?" }] });
+        await chatH(g.req, g.res);
+        assert(g.res.getStatus() === 200 && g.res.getText().includes("Tokyo") && geminiCalls.join(",") === "gemini-3.8-flash,gemini-3.5-flash-lite", "Audit 23.5c: Overloaded Gemini model retried once on gemini-3.5-flash-lite");
+        assert(g.res.getText().includes("\"model\":\"gemini-3.5-flash-lite\""), "Audit 23.5c: Stream reports the model that actually answered");
+        geminiCalls.length = 0;
+        setChatFetchAdapter(async (url, init) => { geminiCalls.push(JSON.parse(init.body).model); return new Response(JSON.stringify([{ error: { code: 503, message: "This model is currently experiencing high demand.", status: "UNAVAILABLE" } }]), { status: 503, headers: { "content-type": "application/json" } }); });
+        const g2 = mk({ model: "gemini-3.6-flash", provider: "gemini", messages: [{ role: "user", content: "hi" }] });
+        await chatH(g2.req, g2.res);
+        const g2err = g2.res.getData()?.error || "";
+        assert(g2.res.getStatus() === 503 && /busy right now/.test(g2err) && !g2err.includes("[{"), "Audit 23.5c: When all Gemini options are busy, user gets a plain-language message (no raw JSON)");
+        assert(geminiCalls.length === 2, "Audit 23.5c: At most one retry (no retry storms against the provider)");
+        delete process.env.GEMINI_API_KEY;
+      }
+
       // 23.6 Context fitting for small-context models (ALLaM 4K)
       assert(parseContextTokens("4K") === 4096 && parseContextTokens("1M") === 1000000 && parseContextTokens("Local") === null, "Audit 23.6: Context labels parsed (4K, 1M, Local)");
       const longHistory = [{ role: "system", content: "sys" }];

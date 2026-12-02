@@ -12,6 +12,8 @@ const GROQ_FALLBACK_REASONING_MODEL = process.env.GROQ_FALLBACK_REASONING_MODEL 
 // Privacy: a model the user picked as "Local / Offline" must never be silently answered by a
 // cloud provider. Cloud fallback for Ollama is strictly opt-in by the server operator.
 const OLLAMA_CLOUD_FALLBACK = process.env.OLLAMA_CLOUD_FALLBACK === "true";
+// Lightest free Gemini model, used once when another Gemini model is temporarily overloaded.
+const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
 
 export function ollamaUnreachableMessage(model) {
   if (process.env.VERCEL) {
@@ -415,7 +417,9 @@ export default async function handler(req, res) {
         const rawText = await upstreamRes.text();
         if (rawText) {
           try {
-            const errorJson = JSON.parse(rawText);
+            let errorJson = JSON.parse(rawText);
+            // Google's OpenAI-compatible endpoint returns errors as a one-element array
+            if (Array.isArray(errorJson)) errorJson = errorJson[0];
             if (errorJson?.error?.message) {
               errorMsg = errorJson.error.message;
             } else if (errorJson?.error) {
@@ -493,6 +497,35 @@ export default async function handler(req, res) {
             upstreamRes = retryRes;
             targetModel = fallbackModelId;
           }
+        }
+
+        // Google rations free-tier capacity per model ("high demand" 503). Retry once on the lighter
+        // free Gemini model: same provider, same key, no cost or privacy change. The client is told
+        // which model actually answered via the streamed `model` field.
+        const isGeminiOverload =
+          resolvedProvider === "gemini" &&
+          (upstreamRes.status === 503 || /high demand|overloaded|UNAVAILABLE/i.test(errorMsg));
+        if (!upstreamRes.ok && isGeminiOverload && targetModel !== GEMINI_FALLBACK_MODEL && getModelById(GEMINI_FALLBACK_MODEL)) {
+          console.warn(`[RoroGPT API] Gemini ${targetModel} overloaded; retrying once on ${GEMINI_FALLBACK_MODEL}.`);
+          const retryRes = await fetchFn(providerConfig.endpoint, {
+            method: "POST",
+            headers: upstreamHeaders,
+            body: JSON.stringify({ ...payload, model: GEMINI_FALLBACK_MODEL }),
+            signal: abortController.signal
+          });
+          if (retryRes.ok) {
+            upstreamRes = retryRes;
+            targetModel = GEMINI_FALLBACK_MODEL;
+            modelEntry = getModelById(GEMINI_FALLBACK_MODEL);
+          }
+        }
+
+        if (!upstreamRes.ok && isGeminiOverload) {
+          return res.status(503).json({
+            error: `Google's free Gemini service is busy right now ("high demand" for ${modelEntry.name}). This is temporary — please try again in a minute or pick another model.`,
+            status: 503,
+            provider: "gemini"
+          });
         }
 
         if (!upstreamRes.ok) {
