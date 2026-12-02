@@ -5291,6 +5291,23 @@ async function runTests() {
         const g2err = g2.res.getData()?.error || "";
         assert(g2.res.getStatus() === 503 && /busy right now/.test(g2err) && !g2err.includes("[{"), "Audit 23.5c: When all Gemini options are busy, user gets a plain-language message (no raw JSON)");
         assert(geminiCalls.length === 2, "Audit 23.5c: At most one retry (no retry storms against the provider)");
+        // Google can stall an overloaded request ~100 s: the first attempt is capped, then we fall back
+        const chatMod2 = await import("./api/chat.js");
+        geminiCalls.length = 0;
+        process.env.GEMINI_API_KEY = "AQ.test_gemini_key_for_suite_only";
+        setChatFetchAdapter(async (url, init) => {
+          const b = JSON.parse(init.body); geminiCalls.push(b.model);
+          if (b.model !== "gemini-3.5-flash-lite") {
+            return new Promise((resolve, reject) => init.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))));
+          }
+          return sse([`data: {"model":"gemini-3.5-flash-lite","choices":[{"delta":{"content":"Tokyo"}}]}\n\n`]);
+        });
+        const t0 = Date.now();
+        const g3 = mk({ model: "gemini-3.8-flash", provider: "gemini", messages: [{ role: "user", content: "capital of Japan?" }] });
+        await chatH(g3.req, g3.res);
+        const waited = Date.now() - t0;
+        assert(g3.res.getStatus() === 200 && g3.res.getText().includes("Tokyo") && geminiCalls.join(",") === "gemini-3.8-flash,gemini-3.5-flash-lite", "Audit 23.5c: Stalled Gemini request is abandoned after the first-attempt cap and answered by Flash-Lite");
+        assert(waited < 25000, `Audit 23.5c: User waits at most ~20 s instead of ~100 s (waited ${waited} ms)`);
         delete process.env.GEMINI_API_KEY;
       }
 

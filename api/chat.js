@@ -15,6 +15,7 @@ const GROQ_FALLBACK_REASONING_MODEL = process.env.GROQ_FALLBACK_REASONING_MODEL 
 const OLLAMA_CLOUD_FALLBACK = process.env.OLLAMA_CLOUD_FALLBACK === "true";
 // Lightest free Gemini model, used once when another Gemini model is temporarily overloaded.
 const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
+const GEMINI_FIRST_ATTEMPT_TIMEOUT_MS = parseInt(process.env.GEMINI_FIRST_ATTEMPT_TIMEOUT_MS || "20000", 10);
 
 export function ollamaUnreachableMessage(model) {
   if (process.env.VERCEL) {
@@ -356,12 +357,37 @@ export default async function handler(req, res) {
     const fetchFn = chatFetchAdapter || globalThis.fetch;
     let upstreamRes;
     try {
-      upstreamRes = await fetchFn(providerConfig.endpoint, {
-        method: "POST",
-        headers: upstreamHeaders,
-        body: JSON.stringify(payload),
-        signal: abortController.signal
-      });
+      // Google can hold an overloaded free-tier request for ~100 s before answering 503. Cap how long we
+      // wait for the FIRST Gemini attempt to start responding, then fall back to the lighter model.
+      const capFirstAttempt = resolvedProvider === "gemini" && targetModel !== GEMINI_FALLBACK_MODEL;
+      if (capFirstAttempt) {
+        const attemptCtrl = new AbortController();
+        const onClientAbort = () => attemptCtrl.abort();
+        abortController.signal.addEventListener("abort", onClientAbort, { once: true });
+        const timer = setTimeout(() => attemptCtrl.abort(), GEMINI_FIRST_ATTEMPT_TIMEOUT_MS);
+        try {
+          upstreamRes = await fetchFn(providerConfig.endpoint, {
+            method: "POST",
+            headers: upstreamHeaders,
+            body: JSON.stringify(payload),
+            signal: attemptCtrl.signal
+          });
+        } catch (attemptErr) {
+          if (abortController.signal.aborted) throw attemptErr;
+          console.warn(`[RoroGPT API] Gemini ${targetModel} did not respond within ${GEMINI_FIRST_ATTEMPT_TIMEOUT_MS} ms; treating as overloaded.`);
+          upstreamRes = new Response(JSON.stringify({ error: { code: 503, message: "high demand (no response in time)", status: "UNAVAILABLE" } }), { status: 503, headers: { "content-type": "application/json" } });
+        } finally {
+          clearTimeout(timer);
+          abortController.signal.removeEventListener("abort", onClientAbort);
+        }
+      } else {
+        upstreamRes = await fetchFn(providerConfig.endpoint, {
+          method: "POST",
+          headers: upstreamHeaders,
+          body: JSON.stringify(payload),
+          signal: abortController.signal
+        });
+      }
 
       // If local Ollama returned an error (e.g. 404 model not pulled), trigger fallback if Groq key is available
       if (!upstreamRes.ok && resolvedProvider === "ollama") {
