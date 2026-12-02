@@ -50,19 +50,24 @@ RoroGPT supports four distinct free-access options:
 - **Setup**: Install [Ollama](https://ollama.com) on your machine. Start Ollama and pull any model (e.g. `ollama run llama3.2-vision`).
 - **Default Endpoint**: `http://127.0.0.1:11434`. Configurable via `OLLAMA_BASE_URL`.
 - **Models**: `ollama/llama3.2-vision`, `ollama/llava`, `ollama/llama3`, `ollama/deepseek-r1`, and any locally installed model.
+- **Hosted site note**: Ollama models only work when you run RoroGPT on the same computer as Ollama (`npm start`). On the hosted Vercel site they are shown as *"Only when run locally"*, and a request returns a clear error — **your message is never silently sent to a cloud model instead** (cloud fallback is opt-in via `OLLAMA_CLOUD_FALLBACK=true`).
+
+> **Availability on a deployment**: `/api/models` reports each model as `ready`, `needs-key` (no server key for that provider — users can add their own free key in Settings) or `local-only`. The model picker shows this honestly instead of offering models that cannot answer.
 
 > **Note on Free Tiers**: Third-party cloud free tiers (Groq, Gemini, Cerebras) are governed by their respective providers' usage quotas, regional eligibility, and terms of service. Local Ollama operates entirely on your hardware with zero API keys or limits.
 
 ---
 
-## 💾 Save Chats to User PC Folder (Never on Server)
+## 💾 Where Your Chats Live
 
-- **Zero Server Retention**: Conversations are never saved on Vercel servers or cloud databases.
+- **Browser by default**: Conversations are stored in your browser (localStorage, images in IndexedDB). RoroGPT's server has no database and does not store conversations.
+- **Processed by your chosen provider**: Each message is sent to the AI provider you select (Groq, Google, Cerebras) and handled under that provider's terms. Only local Ollama keeps messages on your machine.
 - **Native PC Folder Sync**: Pick any folder on your computer (e.g. `Documents/RoroGPT_Chats`) using the browser's native File System Access API.
 - **Dual Auto-Save**: Conversations are automatically written directly to your PC hard drive as:
   1. **`.md` (Markdown)**: Beautiful, readable format with user/bot sections and timestamps.
   2. **`.json` (JSON)**: Full structured conversation data with role history.
 - **One-Click Backup & Reload**: Seamlessly load prior conversations from your local directory.
+- **Honest status**: Folder sync requires a Chromium browser (Chrome, Edge, Brave, Opera) on desktop/Android. If the browser revokes folder permission (e.g. after a restart) the sidebar shows *"click to re-allow"* and the footer reverts to *"stored in this browser only"* until you re-allow. Safari/iOS and Firefox cannot write to folders — use **Export**.
 
 ---
 
@@ -161,7 +166,7 @@ npm test
 - **Upstream Chat Provider Mocking & SSE**: Tests multi-chunk OpenAI-compatible SSE streaming, reasoning deltas (`delta.reasoning` / `delta.reasoning_content`), normal content deltas, `[DONE]` termination, provider errors (JSON and plain-text), final partial chunks without trailing newlines, and client-side cancellation.
 - **Native Server & Routing Integrity**: Verifies `GET /`, MIME types for static assets (`.html`, `.css`, `.js`, `.svg`, `.jpg`), SPA route fallback, 404 behavior on missing static files, unsupported HTTP method errors (405), malformed request body handling, and 2 MB request-body limits (413).
 - **Free-Only Catalog & Provider Policy**: Validates that only approved free-tier providers (`groq`, `gemini`, `cerebras`, `ollama`) are advertised. Rejects OpenRouter, `:free` suffixes, and uncataloged models. Ensures all model notices carry terms and quota caveats.
-- **Lexical & Local Semantic Vector Embeddings**: Validates `free-lexical-vector` / `free-fast-vector` (256 dimensions) and `free-multilingual-ngram` (512 dimensions) local vector generation, plus local Ollama semantic embeddings (`free-ollama-embed`), batch arrays, null/empty/mixed-type input rejection (HTTP 400), and crash-resilient error recovery.
+- **Lexical & Local Semantic Vector Embeddings**: Validates `free-lexical-vector` / `free-fast-vector` (256-dim hashed words + trigrams) and `free-multilingual-ngram` (512-dim character 2–4-grams, Unicode-aware incl. Arabic) local vector generation — these are *lexical* (word/character overlap), not semantic, plus local Ollama semantic embeddings (`free-ollama-embed`), batch arrays, null/empty/mixed-type input rejection (HTTP 400), and crash-resilient error recovery.
 - **SSRF & DNS-Rebinding Hardening**: Tests manual redirect tracking (5 hops), redirect loop prevention, and socket peer validation blocking localhost, private subnets (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), IPv6 loopback (`[::1]`), and cloud metadata (`169.254.169.254`).
 - **Client-Side Markdown & XSS Defense**: Verifies DOMPurify sanitization stripping executable scripts, malicious event handlers (`onerror`, `onload`), dangerous URI schemes (`javascript:`, `vbscript:`, `data:`), KaTeX formula safety, and safe link formatting.
 - **Safe innerHTML & Attachment Storage**: Verifies safe DOM node generation, IndexedDB binary storage for image attachments outside `localStorage`, quota error recovery, and consistent model metadata attribution across chat exports (`.md` and `.json`).

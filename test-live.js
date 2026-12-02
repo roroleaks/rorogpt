@@ -34,7 +34,7 @@ async function runLiveTests() {
     testKey = process.env.GEMINI_API_KEY;
   } else if (process.env.CEREBRAS_API_KEY) {
     provider = "cerebras";
-    modelId = "llama3.1-8b";
+    modelId = "qwen3.8-27b";
     testKey = process.env.CEREBRAS_API_KEY;
   }
 

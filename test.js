@@ -4058,8 +4058,10 @@ async function runTests() {
     assert(selectPcFolderBtn !== null, "Mobile Folder: selectPcFolderBtn exists in sidebar footer");
     const folderTextDesktop = selectPcFolderBtn.querySelector(".folder-text-desktop");
     const folderTextMobile = selectPcFolderBtn.querySelector(".folder-text-mobile");
-    assert(folderTextDesktop !== null && folderTextDesktop.textContent.includes("Select PC Folder"), "Mobile Folder: Desktop label 'Select PC Folder' present");
-    assert(folderTextMobile !== null && folderTextMobile.textContent.includes("Select Mobile Folder"), "Mobile Folder: Mobile label 'Select Mobile Folder' present on mobile");
+    // Browsers without the File System Access API (e.g. iOS Safari, Firefox, this JSDOM) must say so honestly
+    const fsaSupported = "showDirectoryPicker" in win17;
+    assert(folderTextDesktop !== null && (fsaSupported ? folderTextDesktop.textContent.includes("Select PC Folder") : folderTextDesktop.textContent.includes("Folder sync unavailable")), "Mobile Folder: Desktop label is 'Select PC Folder' when supported, honest 'unavailable' label otherwise");
+    assert(folderTextMobile !== null && (fsaSupported ? folderTextMobile.textContent.includes("Select Mobile Folder") : folderTextMobile.textContent.includes("Folder sync unavailable")), "Mobile Folder: Mobile label is 'Select Mobile Folder' when supported, honest 'unavailable' label otherwise");
 
     const pcFolderLabel = win17.document.querySelector(".pc-folder-label");
     assert(pcFolderLabel !== null, "Mobile Folder: Storage label container exists");

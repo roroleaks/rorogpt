@@ -1670,12 +1670,30 @@ function updatePCFolderUI(name, isConnected) {
 }
 
 async function initPCFolder() {
+  if (typeof window !== "undefined" && !("showDirectoryPicker" in window)) {
+    const btn = DOM.selectPcFolderBtn;
+    if (btn) {
+      btn.title = "This browser cannot save directly to a folder. Chats are kept in this browser; use Export (⬇) to download a copy.";
+      btn.classList.add("folder-unsupported");
+      btn.querySelectorAll(".folder-text-desktop, .folder-text-mobile").forEach(el => { el.textContent = "💾 Folder sync unavailable — use Export"; });
+    }
+  }
   const storedHandle = await getDirHandleFromIDB();
   if (storedHandle) {
     state.dirHandle = storedHandle;
     const name = storedHandle.name || state.pcFolderName || "Connected Folder";
     state.pcFolderName = name;
-    updatePCFolderUI(name, true);
+    let perm = "granted";
+    try {
+      if (typeof storedHandle.queryPermission === "function") perm = await storedHandle.queryPermission({ mode: "readwrite" });
+    } catch { perm = "denied"; }
+    updatePCFolderUI(name, perm === "granted");
+    if (perm !== "granted") {
+      state.pcFolderNeedsPermission = true;
+      const label = `⚠️ ${name} — click to re-allow`;
+      if (DOM.pcFolderName) DOM.pcFolderName.textContent = label;
+      if (DOM.modalPcFolderName) DOM.modalPcFolderName.textContent = label;
+    }
   } else {
     updatePCFolderUI(state.pcFolderName, false);
   }
@@ -1694,6 +1712,18 @@ async function selectPCFolder() {
     return;
   }
 
+  if (state.dirHandle && state.pcFolderNeedsPermission && typeof state.dirHandle.requestPermission === "function") {
+    try {
+      if ((await state.dirHandle.requestPermission({ mode: "readwrite" })) === "granted") {
+        state.pcFolderNeedsPermission = false;
+        updatePCFolderUI(state.dirHandle.name, true);
+        showToast(`Folder "${state.dirHandle.name}" re-allowed. Saving all chats...`, "success");
+        await saveAllChatsToPC();
+        return;
+      }
+    } catch {}
+  }
+
   try {
     const handle = await window.showDirectoryPicker({
       id: "rorogpt_chats_folder",
@@ -1701,6 +1731,7 @@ async function selectPCFolder() {
     });
 
     state.dirHandle = handle;
+    state.pcFolderNeedsPermission = false;
     state.pcFolderName = handle.name;
     localStorage.setItem("roro_pc_folder_name", handle.name);
     await saveDirHandleToIDB(handle);
@@ -1723,8 +1754,18 @@ async function autoSaveChatToPC(chat) {
   if (!state.dirHandle) return;
 
   try {
-    const hasPerm = await verifyPermission(state.dirHandle);
-    if (!hasPerm) return;
+    // Autosave runs without a user gesture, so only QUERY permission. If the browser has reset
+    // it (e.g. after restart), say so in the UI instead of silently not saving.
+    let perm = "granted";
+    try {
+      if (typeof state.dirHandle.queryPermission === "function") {
+        perm = await state.dirHandle.queryPermission({ mode: "readwrite" });
+      }
+    } catch { perm = "denied"; }
+    if (perm !== "granted") {
+      markPCFolderNeedsPermission();
+      return;
+    }
 
     // 1. Format Human-Readable Markdown with accurate model history and turn attribution
     const currentModel = chat.model || DEFAULT_CHAT_MODEL;
@@ -1799,6 +1840,18 @@ async function autoSaveChatToPC(chat) {
     await jsonWritable.write(jsonStr);
     await jsonWritable.close();
 
+    // A renamed chat gets a new file name: remove the previous pair so the folder has no stale duplicate
+    if (chat.pcFileBase && chat.pcFileBase !== baseName && typeof state.dirHandle.removeEntry === "function") {
+      for (const ext of [".md", ".json"]) {
+        try { await state.dirHandle.removeEntry(`${chat.pcFileBase}${ext}`); } catch {}
+      }
+    }
+    if (chat.pcFileBase !== baseName) {
+      chat.pcFileBase = baseName;
+      try { saveChatsToStorage(); } catch {}
+    }
+    state.pcFolderWriteFailedNotified = false;
+
     // 3. Write image attachment binaries to PC folder if present
     if (Array.isArray(chat.messages)) {
       for (const msg of chat.messages) {
@@ -1826,7 +1879,23 @@ async function autoSaveChatToPC(chat) {
     console.log(`[RoroGPT] Chat "${chat.title}" saved locally on PC.`);
   } catch (e) {
     console.warn("Failed auto-saving chat to PC folder:", e);
+    if (!state.pcFolderWriteFailedNotified) {
+      state.pcFolderWriteFailedNotified = true;
+      showToast(`Could not save "${chat.title}" to your folder (${e?.message || "write failed"}). It is still saved in this browser.`, "warning", { duration: 8000 });
+    }
   }
+}
+
+// Folder handle exists but the browser no longer grants write access (needs a click to re-allow).
+function markPCFolderNeedsPermission() {
+  if (state.pcFolderNeedsPermission) return;
+  state.pcFolderNeedsPermission = true;
+  const name = state.pcFolderName || state.dirHandle?.name || "folder";
+  updatePCFolderUI(name, false);
+  const label = `⚠️ ${name} — click to re-allow`;
+  if (DOM.pcFolderName) DOM.pcFolderName.textContent = label;
+  if (DOM.modalPcFolderName) DOM.modalPcFolderName.textContent = label;
+  showToast(`Folder "${name}" needs permission again before chats can be saved there. Click the folder button to re-allow. Chats remain saved in this browser.`, "warning", { duration: 9000 });
 }
 
 async function saveAllChatsToPC() {
@@ -4520,7 +4589,7 @@ async function sendMessage(opts = {}) {
       botMsg.content = `${partial}⚠️ **Error:** ${err.message}`;
       showToast(err.message, "error");
       const lower = (err.message || "").toLowerCase();
-      if (err.keyUrl || err.provider || lower.includes("no api key found")) {
+      if (err.keyUrl || lower.includes("no api key found")) {
         const provName = err.provider || "selected provider";
         botMsg.content = `⚠️ **API Key Required:** ${err.message}\n\nPlease enter your free ${provName} key in **Settings ⚙️** (${err.keyUrl || "https://aistudio.google.com/apikey"}) or switch to an active free Groq model.`;
         if (typeof openSettingsModal === "function") {

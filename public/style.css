@@ -4283,3 +4283,27 @@ body.modal-open {
     max-width: 42%;
   }
 }
+
+@media (max-width: 480px) {
+  /* Keep the model picker fully on-screen on narrow phones (was clipped at 360px) */
+  .model-pill-container.open .model-dropdown-menu {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+    top: calc(env(safe-area-inset-top, 0px) + 62px);
+  }
+  #modelPillBtn {
+    min-height: 40px;
+  }
+}
+.pc-folder-btn.folder-unsupported {
+  opacity: 0.85;
+  font-size: 0.78rem;
+}
+
+/* Privacy footer must be readable (WCAG AA) in every theme */
+.footer-disclaimer {
+  color: var(--text-muted);
+}
