@@ -4193,3 +4193,93 @@ body.modal-open {
 }
 
 
+
+
+/* ==========================================================
+   Audit 2026-12: honest model availability, chat actions, a11y
+   ========================================================== */
+.model-option-item.unavailable,
+.model-card.unavailable {
+  opacity: 0.62;
+}
+.model-option-item.unavailable:hover,
+.model-card.unavailable:hover {
+  opacity: 0.85;
+}
+.option-badge.badge-unavailable,
+.card-badge.badge-unavailable {
+  background: transparent !important;
+  color: var(--text-muted);
+  border: 1px dashed var(--border-color, rgba(127, 127, 127, 0.4));
+  white-space: nowrap;
+}
+.model-option-item:focus-visible,
+.model-card:focus-visible,
+.chat-item:focus-visible,
+.icon-btn:focus-visible,
+.tool-btn:focus-visible,
+.btn:focus-visible,
+.msg-action-btn:focus-visible {
+  outline: 2px solid var(--accent-primary, #6366f1);
+  outline-offset: 2px;
+}
+.chat-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.chat-item .chat-rename-btn {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.chat-item:hover .chat-rename-btn,
+.chat-item:focus-within .chat-rename-btn,
+.chat-item.active .chat-rename-btn {
+  opacity: 1;
+}
+.chat-rename-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 0.88rem;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-primary, #6366f1);
+  background: var(--bg-input, transparent);
+  color: var(--text-primary, inherit);
+}
+.search-match-hint {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 768px) {
+  /* Touch targets: at least 40px for small composer/tool buttons */
+  #sfxToggleBtn,
+  .tool-btn,
+  .chat-item .chat-rename-btn,
+  .chat-item .chat-action-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .chat-item .chat-rename-btn {
+    opacity: 1;
+  }
+  .footer-disclaimer {
+    font-size: 0.7rem;
+    line-height: 1.35;
+    padding: 0 12px;
+  }
+}
+@media (max-width: 480px) {
+  .option-badge.badge-unavailable {
+    white-space: normal;
+    text-align: right;
+    max-width: 42%;
+  }
+}

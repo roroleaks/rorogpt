@@ -39,7 +39,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 
   <!-- Marked for Markdown Parsing -->
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
 
   <!-- DOMPurify for Safe Markdown & HTML Sanitization (Pinned v3.1.6) -->
   <script src="/purify.min.js"></script>
@@ -71,7 +71,7 @@
             <span class="brand-tag">Free AI</span>
           </div>
         </div>
-        <button class="icon-btn close-sidebar-btn" id="closeSidebarBtn" title="Close sidebar">
+        <button class="icon-btn close-sidebar-btn" id="closeSidebarBtn" title="Close sidebar" aria-label="Close sidebar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
       </div>
@@ -225,12 +225,12 @@
           </div>
 
           <!-- Export Chat Button -->
-          <button class="icon-btn" id="exportChatBtn" title="Export Conversation">
+          <button class="icon-btn" id="exportChatBtn" title="Export Conversation" aria-label="Export conversation">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
           </button>
 
           <!-- Clear Chat Button -->
-          <button class="icon-btn" id="clearChatBtn" title="Clear Current Chat">
+          <button class="icon-btn" id="clearChatBtn" title="Clear Current Chat" aria-label="Clear current chat">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
           </button>
         </div>
@@ -411,7 +411,7 @@
               </span>
 
               <!-- Sound SFX toggle -->
-              <button class="tool-btn" id="sfxToggleBtn" title="Toggle Sound SFX">
+              <button class="tool-btn" id="sfxToggleBtn" title="Toggle Sound SFX" aria-label="Toggle sound effects">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" id="sfxIcon"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
               </button>
             </div>
@@ -424,8 +424,8 @@
           </div>
         </div>
 
-        <div class="footer-disclaimer">
-          RoroGPT runs on 100% free high-speed AI models. Chats auto-save directly to your PC — zero cloud data retention.
+        <div class="footer-disclaimer" id="footerDisclaimer">
+          Chats are stored in this browser only. Messages are processed by the AI provider you select (local Ollama stays on your PC). AI can make mistakes — check important facts.
         </div>
       </div>
     </main>
@@ -568,7 +568,7 @@
         <div class="modal-tabs">
           <button class="tab-btn active" data-tab="tabChatModels">Chat Models</button>
           <button class="tab-btn" data-tab="tabEmbeddingModels">Embedding Models</button>
-          <button class="tab-btn" data-tab="tabEmbedTester">Semantic Similarity Tester</button>
+          <button class="tab-btn" data-tab="tabEmbedTester">Similarity Tester</button>
         </div>
 
         <!-- Tab 1: Chat Models -->
@@ -592,7 +592,7 @@
         <!-- Tab 2: Embedding Models -->
         <div class="tab-pane" id="tabEmbeddingModels">
           <div class="tab-description">
-            Select or change the embedding model used for vector representations, semantic similarity, and knowledge retrieval. <strong>text-embedding-3-small</strong> is the recommended default.
+            Choose the embedding model used by the Similarity Tester. The two Roro models run instantly and privately but are <strong>lexical</strong> (word/character overlap). <strong>Ollama nomic-embed-text</strong> is truly semantic but needs RoroGPT running locally next to Ollama.
           </div>
           <div class="embeddings-grid" id="embeddingsGrid">
             <!-- Populated by JS -->
@@ -601,7 +601,7 @@
           <div class="custom-model-box">
             <label class="form-label">Or enter custom Embedding Model ID:</label>
             <div class="custom-model-input-row">
-              <input type="text" id="customEmbeddingModelInput" placeholder="e.g. text-embedding-3-small, baai/bge-m3, nomic-ai/nomic-embed-text-v1.5">
+              <input type="text" id="customEmbeddingModelInput" placeholder="e.g. free-lexical-vector, free-multilingual-ngram, free-ollama-embed">
               <button class="btn btn-primary" id="applyCustomEmbeddingBtn">Save Model</button>
             </div>
           </div>
@@ -610,7 +610,7 @@
         <!-- Tab 3: Semantic Similarity & Embedding Tester -->
         <div class="tab-pane" id="tabEmbedTester">
           <div class="tab-description">
-            Test real-time embeddings directly! Enter two texts to compute vector embeddings and calculate their semantic cosine similarity percentage.
+            Enter two texts to compute their embedding vectors and cosine similarity. The built-in Roro models are <strong>lexical</strong> (they compare shared words and characters, not meaning). For true semantic similarity, run RoroGPT locally with Ollama and choose <em>nomic-embed-text</em>.
           </div>
 
           <div class="tester-grid">
@@ -628,12 +628,12 @@
             <button class="btn btn-primary" id="computeSimilarityBtn">
               ⚡ Compute Similarity with Active Embedding Model
             </button>
-            <div class="active-embed-tag" id="testerActiveModelBadge">Model: text-embedding-3-small (Best)</div>
+            <div class="active-embed-tag" id="testerActiveModelBadge">Model: free-lexical-vector</div>
           </div>
 
           <div class="similarity-result-card" id="similarityResultCard" style="display: none;">
             <div class="similarity-score-bar">
-              <div class="score-label">Semantic Similarity:</div>
+              <div class="score-label">Similarity:</div>
               <div class="score-percentage" id="similarityPercentage">--%</div>
             </div>
             <div class="meter-bar-container">

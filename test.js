@@ -1930,7 +1930,7 @@ async function runTests() {
     const billingReq = createMockReqRes({
       provider: "groq",
       model: "qwen/qwen3.8-27b",
-      apiKey: "gsk_test123",
+      apiKey: "gsk_test1234567890",
       messages: [{ role: "user", content: "hi" }]
     });
     await chatHandler(billingReq.req, billingReq.res);
@@ -5164,6 +5164,159 @@ async function runTests() {
     assert(true, "Catalog Freshness: All 12 models verified fresh, current, and active");
   } catch (err) {
     assert(false, `Test Suite 22 failed with error: ${err.message}\n${err.stack}`);
+  }
+
+  // ==========================================================
+  // TEST SUITE 23: Audit 2026-12 regression guards
+  // (auth bypass, privacy-safe Ollama, context fitting, error hygiene,
+  //  Unicode embeddings, honest availability, SSRF embedded-IPv4, UI claims)
+  // ==========================================================
+  console.log("\n[Test Suite 23: Audit 2026-12 Regression Guards]");
+  {
+    const savedEnv = { ...process.env };
+    const restoreEnv = () => {
+      for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
+      Object.assign(process.env, savedEnv);
+    };
+    try {
+      const chatMod = await import("./api/chat.js");
+      const { default: chatH, setChatFetchAdapter, sanitizeProviderError, fitMessagesToContext, parseContextTokens } = chatMod;
+      const { checkAuth, rateLimiter } = await import("./api/_security.js");
+      const { default: modelsH } = await import("./api/models.js");
+      const { default: embedH } = await import("./api/embeddings.js");
+      const { isPrivateOrReservedIP } = await import("./api/fetch-url.js");
+
+      const mk = (body = {}, headers = {}, method = "POST") => {
+        let status = 200, data = null; const chunks = [];
+        const req = { method, headers: { "content-type": "application/json", ...headers }, body, socket: { remoteAddress: "10.9.9.9" }, on() { return this; } };
+        const res = {
+          headersSent: false,
+          status(c) { status = c; return this; }, setHeader() { return this; }, getHeader() {}, flushHeaders() { this.headersSent = true; },
+          json(d) { data = d; return this; }, write(c) { this.headersSent = true; chunks.push(c); return true; }, end(c) { if (c) chunks.push(c); return this; },
+          getStatus: () => status, getData: () => data, getText: () => chunks.join("")
+        };
+        return { req, res };
+      };
+      const sse = (events) => new Response(new ReadableStream({ start(ctrl) { for (const e of events) ctrl.enqueue(new TextEncoder().encode(e)); ctrl.close(); } }), { status: 200, headers: { "content-type": "text/event-stream" } });
+
+      rateLimiter.clear();
+
+      // 23.1 Junk client key no longer bypasses the production auth gate
+      process.env.NODE_ENV = "production"; delete process.env.APP_API_TOKEN; delete process.env.ALLOWED_ORIGINS;
+      process.env.GROQ_API_KEY = "gsk_SERVER_KEY_should_never_leak_123";
+      const junk = mk({ apiKey: "x", model: "openai/gpt-oss-20b", messages: [{ role: "user", content: "hi" }] });
+      assert(checkAuth(junk.req, junk.res) === false && junk.res.getStatus() === 401, "Audit 23.1: Junk apiKey 'x' does NOT bypass production auth (HTTP 401)");
+
+      // 23.2 Well-formed but invalid client key never falls back to the server key
+      const seenAuth = [];
+      setChatFetchAdapter(async (url, init) => {
+        seenAuth.push(init.headers.Authorization);
+        return new Response(JSON.stringify({ error: { message: "Invalid API Key" } }), { status: 401, headers: { "content-type": "application/json" } });
+      });
+      const fake = mk({ apiKey: "gsk_fakefakefakefake1234", model: "openai/gpt-oss-20b", messages: [{ role: "user", content: "hi" }] });
+      await chatH(fake.req, fake.res);
+      assert(fake.res.getStatus() === 401, "Audit 23.2: Invalid client key surfaces upstream 401 to the user");
+      assert(seenAuth.length === 1, "Audit 23.2: Exactly one upstream call (no silent retry)");
+      assert(seenAuth.every(a => !a.includes("SERVER_KEY")), "Audit 23.2: Server Groq key is NEVER used when the user supplied their own key");
+
+      // 23.3 Malformed client key is rejected rather than swapped for the server key
+      process.env.NODE_ENV = "development";
+      seenAuth.length = 0;
+      const bad = mk({ apiKey: "gsk_short", model: "openai/gpt-oss-20b", messages: [{ role: "user", content: "hi" }] });
+      await chatH(bad.req, bad.res);
+      assert(bad.res.getStatus() === 400 && seenAuth.length === 0, "Audit 23.3: Malformed client key -> HTTP 400, zero upstream calls, no server-key substitution");
+
+      // 23.4 Local Ollama unreachable -> honest 503, never silently answered by Groq cloud
+      let ollamaCalls = 0;
+      setChatFetchAdapter(async (url) => { ollamaCalls++; if (String(url).includes("11434")) throw new Error("ECONNREFUSED"); return sse(["data: {\"choices\":[{\"delta\":{\"content\":\"cloud\"}}]}\n\n"]); });
+      const oll = mk({ model: "ollama/llama3", messages: [{ role: "user", content: "private question" }] });
+      await chatH(oll.req, oll.res);
+      assert(oll.res.getStatus() === 503, "Audit 23.4: Unreachable Ollama returns HTTP 503 instead of a cloud answer");
+      assert(ollamaCalls === 1, "Audit 23.4: No request was sent to a cloud provider after Ollama failed");
+      assert(/NOT sent to any cloud provider/.test(oll.res.getData()?.error || ""), "Audit 23.4: Error tells the user their message stayed private");
+      process.env.VERCEL = "1";
+      const ollV = mk({ model: "ollama/llava", messages: [{ role: "user", content: "hi" }] });
+      await chatH(ollV.req, ollV.res);
+      assert(/runs on your own computer/.test(ollV.res.getData()?.error || ""), "Audit 23.4: Hosted deployment explains Ollama needs a local install");
+      delete process.env.VERCEL;
+
+      // 23.5 Provider error hygiene: org IDs and upsell links removed
+      const cleaned = sanitizeProviderError("Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01kxbjdfw0f0pbbwys5tp8m952` service tier `on_demand` on tokens per day (TPD). Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing");
+      assert(!cleaned.includes("org_01k") && !cleaned.includes("https://") && !/Dev Tier/i.test(cleaned), "Audit 23.5: Groq org ID, billing URL and upsell text stripped from user-facing errors");
+      assert(cleaned.includes("tokens per day"), "Audit 23.5: Useful rate-limit detail is preserved");
+
+      // 23.6 Context fitting for small-context models (ALLaM 4K)
+      assert(parseContextTokens("4K") === 4096 && parseContextTokens("1M") === 1000000 && parseContextTokens("Local") === null, "Audit 23.6: Context labels parsed (4K, 1M, Local)");
+      const longHistory = [{ role: "system", content: "sys" }];
+      for (let i = 0; i < 30; i++) longHistory.push({ role: i % 2 ? "assistant" : "user", content: "x".repeat(1200) });
+      longHistory.push({ role: "user", content: "LATEST QUESTION" });
+      const fitted = fitMessagesToContext(longHistory, 1800);
+      assert(fitted.dropped > 0 && fitted.messages[0].role === "system" && fitted.messages.at(-1).content === "LATEST QUESTION", "Audit 23.6: Oldest turns dropped; system prompt and newest question kept");
+      assert(fitted.messages[1].role === "user", "Audit 23.6: Trimmed history never starts with an orphaned assistant turn");
+      let sentPayload = null;
+      setChatFetchAdapter(async (url, init) => { sentPayload = JSON.parse(init.body); return sse(["data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"length\"}]}\n\n", "data: [DONE]\n\n"]); });
+      const allam = mk({ model: "allam-2-7b", messages: longHistory.slice(1) });
+      await chatH(allam.req, allam.res);
+      assert(sentPayload && sentPayload.max_tokens <= 2048, "Audit 23.6: max_tokens adapted to ALLaM's 4K window (<= 2048)");
+      assert(sentPayload.messages.length < longHistory.length, "Audit 23.6: Oversized ALLaM history trimmed before sending");
+      assert(allam.res.getText().includes("oldest message(s) were not sent"), "Audit 23.6: User is notified that old turns were omitted");
+      assert(allam.res.getText().includes("output limit"), "Audit 23.6: finish_reason=length produces a 'reply was cut off' notice");
+
+      // 23.7 Mid-stream provider errors are forwarded (not silently swallowed)
+      setChatFetchAdapter(async () => sse(["data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n", "data: {\"error\":{\"message\":\"Upstream overloaded in organization `org_abcdefgh12345`\"}}\n\n"]));
+      const mid = mk({ model: "openai/gpt-oss-20b", messages: [{ role: "user", content: "hi" }] });
+      await chatH(mid.req, mid.res);
+      assert(mid.res.getText().includes("\"error\":\"Upstream overloaded\""), "Audit 23.7: Mid-stream provider error forwarded to client (sanitized)");
+      assert(mid.res.getText().includes("partial"), "Audit 23.7: Content before the error is still delivered");
+      setChatFetchAdapter(null);
+
+      // 23.8 Unicode-aware embeddings: Arabic no longer collapses to a fabricated 100% score
+      const cos = (a, b) => { let d = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; x += a[i] ** 2; y += b[i] ** 2; } return d / Math.sqrt(x * y); };
+      const emb = async (input, model) => { const r = mk({ input, model }); await embedH(r.req, r.res); return r.res.getData(); };
+      for (const model of ["free-lexical-vector", "free-multilingual-ngram"]) {
+        const d = await emb(["القطة تجلس على السجادة", "القط يجلس على البساط", "ارتفعت الإيرادات الفصلية"], model);
+        const related = cos(d.data[0].embedding, d.data[1].embedding), unrelated = cos(d.data[0].embedding, d.data[2].embedding);
+        assert(related < 0.99 && unrelated < 0.99, `Audit 23.8: ${model} - different Arabic sentences are not scored as identical`);
+        assert(related > unrelated, `Audit 23.8: ${model} - related Arabic pair scores higher than unrelated pair`);
+        assert(d.kind === "lexical", `Audit 23.8: ${model} - response labels the model as lexical (not semantic)`);
+      }
+      const acc = await emb(["café naïve", "cafe naive"], "free-lexical-vector");
+      assert(cos(acc.data[0].embedding, acc.data[1].embedding) > 0.99, "Audit 23.8: Accents folded (café == cafe)");
+      const punct = await emb(["!!! ???", "hello"], "free-lexical-vector");
+      assert(punct.data[0].embedding.every(v => v === 0), "Audit 23.8: Text with no letters yields a zero vector (UI reports N/A, not a fake score)");
+
+      // 23.9 Honest availability in /api/models
+      delete process.env.GEMINI_API_KEY; delete process.env.CEREBRAS_API_KEY; process.env.VERCEL = "1";
+      const mm = mk({}, {}, "GET"); await modelsH(mm.req, mm.res);
+      const byId = Object.fromEntries(mm.res.getData().models.map(m => [m.id, m.availability]));
+      assert(byId["openai/gpt-oss-20b"] === "ready", "Audit 23.9: Groq model with server key reported 'ready'");
+      assert(byId["gemini-2.5-flash"] === "needs-key" && byId["qwen3.8-27b"] === "needs-key", "Audit 23.9: Gemini/Cerebras without server keys reported 'needs-key'");
+      assert(byId["ollama/llama3"] === "local-only", "Audit 23.9: Ollama on hosted deployment reported 'local-only'");
+      delete process.env.VERCEL;
+
+      // 23.10 SSRF: embedded-IPv4 and benchmark ranges blocked; public stays open
+      assert(["198.18.0.1", "64:ff9b::7f00:1", "64:ff9b::10.0.0.1", "::127.0.0.1", "2002:7f00:1::1"].every(isPrivateOrReservedIP), "Audit 23.10: 198.18/15, NAT64, IPv4-compatible and 6to4-embedded private targets blocked");
+      assert(!isPrivateOrReservedIP("8.8.8.8") && !isPrivateOrReservedIP("64:ff9b::808:808"), "Audit 23.10: Public IPv4 and public NAT64 targets still allowed");
+
+      // 23.11 UI honesty & features (static guards)
+      const html = fs.readFileSync(path.join(__dirname, "public/index.html"), "utf8");
+      const js = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8");
+      assert(!html.includes("zero cloud data retention") && !html.includes("auto-save directly to your PC"), "Audit 23.11: No false 'auto-saves to your PC / zero retention' claim in footer");
+      assert(!html.includes("text-embedding-3-small") && !js.includes("text-embedding-3-small"), "Audit 23.11: Unsupported paid OpenAI embedding model not advertised");
+      assert(/marked@\d+\.\d+\.\d+\/marked\.min\.js/.test(html), "Audit 23.11: marked CDN script pinned to an exact version");
+      assert(js.includes("function regenerateResponse") && js.includes("function startRenameChat"), "Audit 23.11: Regenerate and Rename chat features present");
+      assert(js.includes("apiKey: userKeyForProvider(turnProvider)"), "Audit 23.11: Client only sends a provider key to its own provider");
+      assert(js.includes("MAX_SKILL_INSTRUCTION_CHARS") && js.includes("MAX_SKILL_FILE_BYTES"), "Audit 23.11: Skill import size limits enforced");
+      const cosSrc = js.slice(js.indexOf("function cosineSimilarity"), js.indexOf("\n}\n", js.indexOf("function cosineSimilarity")) + 2);
+      const cosFn = new Function(cosSrc + "; return cosineSimilarity;")();
+      assert(cosFn([0, 0], [1, 0]) === null, "Audit 23.11: Client cosine returns null for zero vectors (no NaN% display)");
+      assert(Math.abs(cosFn([1, 2], [2, 4]) - 1) < 1e-9, "Audit 23.11: Client cosine correct for parallel vectors");
+    } catch (err) {
+      assert(false, `Test Suite 23 failed with error: ${err.message}\n${err.stack}`);
+    } finally {
+      restoreEnv();
+      try { (await import("./api/chat.js")).setChatFetchAdapter(null); } catch {}
+    }
   }
 
   // Restore global fetch & cleanup server

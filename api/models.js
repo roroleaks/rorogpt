@@ -286,6 +286,18 @@ export default async function handler(req, res) {
 
   const defaultModel = getDefaultModel();
 
+  // Report honestly which models can actually answer on THIS deployment.
+  const serverKeys = {
+    groq: Boolean((process.env.GROQ_API_KEY || "").trim()),
+    gemini: Boolean((process.env.GEMINI_API_KEY || "").trim()),
+    cerebras: Boolean((process.env.CEREBRAS_API_KEY || "").trim())
+  };
+  const isHosted = Boolean(process.env.VERCEL);
+  const availabilityFor = (m) => {
+    if (m.provider === "ollama") return isHosted ? "local-only" : "local";
+    return serverKeys[m.provider] ? "ready" : "needs-key";
+  };
+
   return res.status(200).json({
     success: true,
     hasServerKey: Boolean(
@@ -332,6 +344,12 @@ export default async function handler(req, res) {
         description: "Zero API keys needed, 100% private, runs entirely on your local PC via Ollama."
       }
     ],
-    models: ALL_MODELS
+    providerStatus: {
+      groq: { serverKey: serverKeys.groq },
+      gemini: { serverKey: serverKeys.gemini },
+      cerebras: { serverKey: serverKeys.cerebras },
+      ollama: { reachableFromServer: !isHosted }
+    },
+    models: ALL_MODELS.map(m => ({ ...m, availability: availabilityFor(m) }))
   });
 }

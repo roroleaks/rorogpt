@@ -41,6 +41,8 @@ export function isPrivateOrReservedIP(ip) {
     if (parts[0] === 192 && parts[1] === 0 && parts[2] === 2) return true;
     // 198.51.100.0/24 (TEST-NET-2)
     if (parts[0] === 198 && parts[1] === 51 && parts[2] === 100) return true;
+    // 198.18.0.0/15 (Benchmarking; routable inside some cloud/VPC networks)
+    if (parts[0] === 198 && (parts[1] === 18 || parts[1] === 19)) return true;
     // 203.0.113.0/24 (TEST-NET-3)
     if (parts[0] === 203 && parts[1] === 0 && parts[2] === 113) return true;
     // 224.0.0.0/4 (Multicast 224-239) & 240.0.0.0/4 (Reserved 240-255)
@@ -61,6 +63,25 @@ export function isPrivateOrReservedIP(ip) {
     if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true;
     // ff00::/8 (Multicast)
     if (normalized.startsWith("ff")) return true;
+
+    // Embedded-IPv4 forms that can tunnel to internal v4 hosts:
+    // NAT64 (64:ff9b::/96), IPv4-compatible (::a.b.c.d), 6to4 (2002::/16)
+    const embeddedV4 = (() => {
+      const dotted = /^(?:64:ff9b::|::)(\d+\.\d+\.\d+\.\d+)$/.exec(normalized);
+      if (dotted) return dotted[1];
+      const hexNat64 = /^64:ff9b::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(normalized);
+      if (hexNat64) {
+        const hi = parseInt(hexNat64[1], 16), lo = parseInt(hexNat64[2], 16);
+        return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+      }
+      const sixToFour = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4}):/.exec(normalized);
+      if (sixToFour) {
+        const hi = parseInt(sixToFour[1], 16), lo = parseInt(sixToFour[2], 16);
+        return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+      }
+      return null;
+    })();
+    if (embeddedV4 && isPrivateOrReservedIP(embeddedV4)) return true;
 
     // IPv4-mapped IPv6 (::ffff:127.0.0.1, ::ffff:10.0.0.1, etc.)
     if (normalized.includes("::ffff:")) {

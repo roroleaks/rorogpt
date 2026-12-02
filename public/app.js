@@ -895,9 +895,8 @@ async function fetchModels() {
     }
   } catch {
     state.embeddingModels = [
-      { id: "text-embedding-3-small", name: "OpenAI Text Embedding 3 Small", dimensions: 1536, description: "Fast, accurate and cost-effective default model." },
-      { id: "baai/bge-m3", name: "BGE M3 (Multilingual)", dimensions: 1024, description: "Powerful multilingual embeddings." },
-      { id: "nomic-ai/nomic-embed-text-v1.5", name: "Nomic Embed Text v1.5", dimensions: 768, description: "Open embedding model with 8k context." }
+      { id: "free-lexical-vector", name: "Roro Lexical Vectors (Local, Free)", dimensions: 256, kind: "lexical", description: "Measures shared words and spelling, not meaning." },
+      { id: "free-multilingual-ngram", name: "Roro Multilingual Character N-grams (Local, Free)", dimensions: 512, kind: "lexical", description: "Character n-gram overlap in any script; not semantic." }
     ];
   }
 
@@ -989,7 +988,38 @@ function selectModel(modelId, provider) {
 
   // 3. Update all UI representations consistently
   updateActiveModelUI(modelId, resolvedProvider);
+
+  const avail = getModelAvailability(modelObj);
+  if (avail === "needs-key") {
+    showToast(`${modelObj.name || modelId} needs your own free ${resolvedProvider} API key on this deployment. Add it in Settings ⚙️.`, "warning");
+  } else if (avail === "local-only") {
+    showToast(`${modelObj.name || modelId} runs on Ollama on your own computer. It only works when you run RoroGPT locally (npm start); the hosted site cannot reach your PC.`, "warning");
+  }
   return true;
+}
+
+// Returns the user's saved provider key only when it belongs to the given provider.
+function userKeyForProvider(provider) {
+  const k = (state.apiKey || "").trim();
+  if (!k) return "";
+  if (provider === "groq" && k.startsWith("gsk_")) return k;
+  if (provider === "gemini" && k.startsWith("AIza")) return k;
+  if (provider === "cerebras" && k.startsWith("csk-")) return k;
+  return "";
+}
+
+// "ready" | "needs-key" | "local-only" | "local" — honest availability on this deployment.
+function getModelAvailability(m) {
+  if (!m) return "ready";
+  const a = m.availability || "ready";
+  if (a === "needs-key" && userKeyForProvider(m.provider)) return "ready";
+  return a;
+}
+
+function availabilityLabel(a, m) {
+  if (a === "needs-key") return `🔑 Needs your free ${m?.provider === "gemini" ? "Gemini" : m?.provider === "cerebras" ? "Cerebras" : "provider"} key`;
+  if (a === "local-only") return "💻 Only when run locally";
+  return "";
 }
 
 function isAllowedModel(modelId) {
@@ -1086,7 +1116,7 @@ function selectEmbeddingModel(modelId) {
   state.activeEmbeddingModel = modelId;
   localStorage.setItem("roro_active_embed_model", modelId);
   renderEmbeddingsUI();
-  DOM.testerActiveModelBadge.textContent = `Model: ${modelId} (100% Free - 0 Cost)`;
+  DOM.testerActiveModelBadge.textContent = `Model: ${modelId} (Free, runs locally)`;
 }
 
 function renderModelsUI() {
@@ -1098,8 +1128,13 @@ function renderModelsUI() {
     const isSelected = m.id === state.activeModel;
     const isBest = m.id === DEFAULT_CHAT_MODEL;
 
+    const availability = getModelAvailability(m);
+    const unavailable = availability === "needs-key" || availability === "local-only";
     const item = document.createElement("div");
-    item.className = `model-option-item ${isSelected ? "selected" : ""}`;
+    item.className = `model-option-item ${isSelected ? "selected" : ""} ${unavailable ? "unavailable" : ""}`;
+    item.setAttribute("role", "option");
+    item.setAttribute("tabindex", "0");
+    item.setAttribute("aria-selected", isSelected ? "true" : "false");
 
     const optionLeft = document.createElement("div");
     optionLeft.className = "option-left";
@@ -1127,7 +1162,10 @@ function renderModelsUI() {
 
     const badgeSpan = document.createElement("span");
     badgeSpan.className = "option-badge";
-    if (isBest) {
+    if (unavailable) {
+      badgeSpan.classList.add("badge-unavailable");
+      badgeSpan.textContent = availabilityLabel(availability, m);
+    } else if (isBest) {
       badgeSpan.style.background = "linear-gradient(135deg, #10b981, #06b6d4)";
       badgeSpan.textContent = "⚡ Fastest";
     } else {
@@ -1138,6 +1176,9 @@ function renderModelsUI() {
     item.appendChild(optionLeft);
     item.appendChild(badgeSpan);
     item.addEventListener("click", () => selectModel(m.id, m.provider));
+    item.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectModel(m.id, m.provider); }
+    });
     DOM.dropdownModelsList.appendChild(item);
   });
 
@@ -1149,8 +1190,12 @@ function renderModelsUI() {
     const isSelected = m.id === state.activeModel;
     const isBest = m.id === DEFAULT_CHAT_MODEL;
 
+    const cardAvailability = getModelAvailability(m);
+    const cardUnavailable = cardAvailability === "needs-key" || cardAvailability === "local-only";
     const card = document.createElement("div");
-    card.className = `model-card ${isSelected ? "active" : ""}`;
+    card.className = `model-card ${isSelected ? "active" : ""} ${cardUnavailable ? "unavailable" : ""}`;
+    card.setAttribute("tabindex", "0");
+    card.setAttribute("role", "button");
 
     const cardTop = document.createElement("div");
     cardTop.className = "card-top";
@@ -1170,7 +1215,10 @@ function renderModelsUI() {
 
     const badgeSpan = document.createElement("span");
     badgeSpan.className = "card-badge";
-    if (isBest) {
+    if (cardUnavailable) {
+      badgeSpan.classList.add("badge-unavailable");
+      badgeSpan.textContent = availabilityLabel(cardAvailability, m);
+    } else if (isBest) {
       badgeSpan.style.background = "linear-gradient(135deg, #10b981, #06b6d4)";
       badgeSpan.textContent = "★ Fastest & Best Default";
     } else {
@@ -1201,6 +1249,9 @@ function renderModelsUI() {
     card.appendChild(idDiv);
 
     card.addEventListener("click", () => selectModel(m.id, m.provider));
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectModel(m.id, m.provider); }
+    });
     DOM.fullModelsGrid.appendChild(card);
   });
 }
@@ -1213,8 +1264,12 @@ function renderEmbeddingsUI() {
     const isSelected = m.id === state.activeEmbeddingModel;
     const isBest = m.id === DEFAULT_EMBEDDING_MODEL;
 
+    const cardAvailability = getModelAvailability(m);
+    const cardUnavailable = cardAvailability === "needs-key" || cardAvailability === "local-only";
     const card = document.createElement("div");
-    card.className = `model-card ${isSelected ? "active" : ""}`;
+    card.className = `model-card ${isSelected ? "active" : ""} ${cardUnavailable ? "unavailable" : ""}`;
+    card.setAttribute("tabindex", "0");
+    card.setAttribute("role", "button");
 
     const cardTop = document.createElement("div");
     cardTop.className = "card-top";
@@ -1603,6 +1658,15 @@ function updatePCFolderUI(name, isConnected) {
   if (DOM.pcFolderName) DOM.pcFolderName.textContent = displayName;
   if (DOM.modalPcFolderDot) DOM.modalPcFolderDot.className = modalDotClass;
   if (DOM.modalPcFolderName) DOM.modalPcFolderName.textContent = displayName;
+
+  // Keep the privacy footer truthful about where chats actually live
+  const footer = document.getElementById("footerDisclaimer");
+  if (footer) {
+    const where = isConnected && name
+      ? `Chats are stored in this browser and auto-saved to your PC folder "${name}".`
+      : "Chats are stored in this browser only (pick a PC folder to also save them as files).";
+    footer.textContent = `${where} Messages are processed by the AI provider you select (local Ollama stays on your PC). AI can make mistakes — check important facts.`;
+  }
 }
 
 async function initPCFolder() {
@@ -2849,10 +2913,21 @@ function deactivateSkill() {
   renderSkillsList();
 }
 
+// Skill instructions travel with EVERY chat request, so they must stay well inside small context windows.
+const MAX_SKILL_FILE_BYTES = 1024 * 1024;       // 1 MB upload (ZIP or text)
+const MAX_SKILL_UNZIPPED_BYTES = 256 * 1024;    // 256 KB SKILL.md after decompression
+const MAX_SKILL_INSTRUCTION_CHARS = 20000;      // ~5-8K tokens
+
 async function handleSkillFileInput(file) {
   if (!file) return;
 
   try {
+    if (file.size > MAX_SKILL_FILE_BYTES) {
+      throw new Error(`Skill file is too large (${formatBytes(file.size)}). The limit is ${formatBytes(MAX_SKILL_FILE_BYTES)}.`);
+    }
+    if (!/\.(md|markdown|txt|zip)$/i.test(file.name)) {
+      throw new Error("Unsupported skill file type. Use .md, .txt, or a .zip containing SKILL.md.");
+    }
     let name = file.name.replace(/\.[^/.]+$/, "");
     let description = "";
     let instructions = "";
@@ -2867,7 +2942,15 @@ async function handleSkillFileInput(file) {
         if (mdFiles.length > 0) skillFile = zip.file(mdFiles[0]);
       }
       if (!skillFile) throw new Error("Could not find SKILL.md inside the ZIP archive.");
+      // Guard against ZIP bombs: check declared size before decompressing
+      const declared = skillFile._data && typeof skillFile._data.uncompressedSize === "number" ? skillFile._data.uncompressedSize : 0;
+      if (declared > MAX_SKILL_UNZIPPED_BYTES) {
+        throw new Error(`SKILL.md inside the ZIP is too large (${formatBytes(declared)}). The limit is ${formatBytes(MAX_SKILL_UNZIPPED_BYTES)}.`);
+      }
       const text = await skillFile.async("text");
+      if (text.length > MAX_SKILL_UNZIPPED_BYTES) {
+        throw new Error("SKILL.md inside the ZIP is too large.");
+      }
       const parsed = parseSkillText(text, name);
       name = parsed.name || name;
       description = parsed.description || "";
@@ -2922,6 +3005,10 @@ async function saveCustomSkill() {
 
   if (!name || !inst) {
     showToast("Please provide both a Skill Name and Instructions.", "error");
+    return;
+  }
+  if (inst.length > MAX_SKILL_INSTRUCTION_CHARS) {
+    showToast(`Skill instructions are ${inst.length.toLocaleString()} characters; the limit is ${MAX_SKILL_INSTRUCTION_CHARS.toLocaleString()} because they are sent with every message. Please shorten them.`, "error");
     return;
   }
 
@@ -3639,6 +3726,39 @@ function createReasoningBoxElement(reasoningText) {
   return box;
 }
 
+function startRenameChat(chatId, item, titleSpan) {
+  const chat = state.chats[chatId];
+  if (!chat || item.querySelector(".chat-rename-input")) return;
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "chat-rename-input";
+  input.value = chat.title || "";
+  input.maxLength = 80;
+  input.setAttribute("aria-label", "New chat title");
+  titleSpan.replaceWith(input);
+  input.focus();
+  input.select();
+  let finished = false;
+  const finish = (commit) => {
+    if (finished) return;
+    finished = true;
+    const next = input.value.trim().replace(/\s+/g, " ");
+    if (commit && next && next !== chat.title) {
+      chat.title = next.slice(0, 80);
+      saveChatsToStorage();
+      if (typeof autoSaveChatToPC === "function") autoSaveChatToPC(chat).catch(() => {});
+    }
+    renderConversationsSidebar();
+  };
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+
 function renderConversationsSidebar() {
   const searchTerm = (DOM.searchChatsInput?.value || "").toLowerCase().trim();
   if (DOM.conversationsList) DOM.conversationsList.replaceChildren();
@@ -3647,8 +3767,17 @@ function renderConversationsSidebar() {
 
   chatIds.forEach(id => {
     const chat = state.chats[id];
-    if (searchTerm && !chat.title.toLowerCase().includes(searchTerm)) {
-      return;
+    let contentHit = "";
+    if (searchTerm && !(chat.title || "").toLowerCase().includes(searchTerm)) {
+      // Fall back to searching message text (what the user typed and what the AI replied)
+      const hitMsg = (chat.messages || []).find(m => {
+        const text = m.role === "user" ? (m.displayContent || m.content) : m.content;
+        return typeof text === "string" && text.toLowerCase().includes(searchTerm);
+      });
+      if (!hitMsg) return;
+      const text = hitMsg.role === "user" ? (hitMsg.displayContent || hitMsg.content) : hitMsg.content;
+      const pos = text.toLowerCase().indexOf(searchTerm);
+      contentHit = (pos > 20 ? "…" : "") + text.slice(Math.max(0, pos - 20), pos + searchTerm.length + 40).replace(/\s+/g, " ");
     }
 
     const isActive = id === state.currentChatId;
@@ -3684,10 +3813,44 @@ function renderConversationsSidebar() {
 
     svg.append(polyline, path);
     delBtn.appendChild(svg);
+    const renameBtn = document.createElement("button");
+    renameBtn.type = "button";
+    renameBtn.className = "chat-action-btn chat-rename-btn";
+    renameBtn.title = "Rename chat";
+    renameBtn.setAttribute("aria-label", `Rename chat ${chat.title || "Untitled"}`);
+    renameBtn.textContent = "✎";
+    renameBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      startRenameChat(id, item, titleSpan);
+    });
+    actionsDiv.appendChild(renameBtn);
     actionsDiv.appendChild(delBtn);
 
-    item.append(titleSpan, actionsDiv);
+    if (contentHit) {
+      const titleWrap = document.createElement("span");
+      titleWrap.className = "chat-item-title";
+      titleWrap.style.display = "flex";
+      titleWrap.style.flexDirection = "column";
+      titleWrap.style.minWidth = "0";
+      titleSpan.className = "";
+      titleSpan.style.overflow = "hidden";
+      titleSpan.style.textOverflow = "ellipsis";
+      const hint = document.createElement("span");
+      hint.className = "search-match-hint";
+      hint.textContent = contentHit;
+      titleWrap.append(titleSpan, hint);
+      item.append(titleWrap, actionsDiv);
+    } else {
+      item.append(titleSpan, actionsDiv);
+    }
 
+    item.setAttribute("tabindex", "0");
+    item.setAttribute("role", "button");
+    item.addEventListener("keydown", (e) => {
+      if (e.target === item && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); loadChat(id); }
+      if (e.target === item && e.key === "F2") { e.preventDefault(); startRenameChat(id, item, titleSpan); }
+    });
     item.addEventListener("click", () => loadChat(id));
     delBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -3925,12 +4088,41 @@ function appendMessageElement(msg, index) {
       speakText(liveText, speakBtn);
     });
     actions.appendChild(speakBtn);
+
+    const regenBtn = document.createElement("button");
+    regenBtn.type = "button";
+    regenBtn.className = "action-chip-btn regenerate-msg-btn";
+    regenBtn.title = "Regenerate this reply with the active model";
+    regenBtn.setAttribute("aria-label", "Regenerate reply");
+    regenBtn.textContent = "↻ Regenerate";
+    regenBtn.addEventListener("click", () => regenerateResponse(index));
+    actions.appendChild(regenBtn);
   }
 
   meta.appendChild(actions);
   bubbleWrapper.appendChild(meta);
   row.appendChild(bubbleWrapper);
   DOM.messagesContainer.appendChild(row);
+}
+
+// Replace the latest assistant reply with a fresh one from the currently active model.
+function regenerateResponse(index) {
+  if (state.isGenerating) {
+    showToast("Wait for the current reply to finish (or stop it) before regenerating.", "info");
+    return;
+  }
+  const chat = state.chats[state.currentChatId];
+  if (!chat) return;
+  const msgs = chat.messages;
+  if (index !== msgs.length - 1 || msgs[index]?.role !== "assistant") {
+    showToast("Only the most recent reply can be regenerated.", "info");
+    return;
+  }
+  msgs.pop();
+  const lastRow = DOM.messagesContainer.querySelector(`[data-index="${index}"]`);
+  if (lastRow) lastRow.remove();
+  saveChatsToStorage();
+  sendMessage({ regenerate: true });
 }
 
 function scrollToBottom() {
@@ -3959,13 +4151,18 @@ function speakText(text, btn) {
 // ==========================================================
 // SEND MESSAGE & STREAMING COMPLETION
 // ==========================================================
-async function sendMessage() {
-  const text = DOM.chatInput.value.trim();
-  const hasAttachments = state.attachments.length > 0;
-  if ((!text && !hasAttachments) || state.isGenerating) return;
+async function sendMessage(opts = {}) {
+  // Regenerate mode re-runs the last user turn (the previous assistant reply was already removed)
+  const regenerate = Boolean(opts && opts.regenerate === true);
+  const text = regenerate ? "" : DOM.chatInput.value.trim();
+  const hasAttachments = !regenerate && state.attachments.length > 0;
+  if ((!regenerate && !text && !hasAttachments) || state.isGenerating) return;
 
   const currentChat = state.chats[state.currentChatId];
   if (!currentChat) return;
+  if (regenerate && currentChat.messages[currentChat.messages.length - 1]?.role !== "user") return;
+
+  if (!regenerate) {
 
   // Check if photos/images are attached
   const photoAttachments = state.attachments.filter(a => a.type === "image");
@@ -3974,13 +4171,18 @@ async function sendMessage() {
     const supportsVision = activeModelObj ? !!activeModelObj.supportsVision : (state.activeModel.includes("gemini") || state.activeModel.includes("vision"));
 
     if (!supportsVision) {
+      const visionModel = (state.models || []).find(m => m.supportsVision && getModelAvailability(m) === "ready" || m.supportsVision && getModelAvailability(m) === "local");
+      if (!visionModel) {
+        showToast("The active model is text-only and no image-capable model is available on this deployment. Add a free Gemini key in Settings ⚙️ (or run Ollama locally), or remove the image.", "warning", { duration: 9000 });
+        return;
+      }
       const switchVision = confirm(
-        `The active model (${state.activeModel}) does not support image analysis.\n\nWould you like to switch to Gemini 2.0 Flash (Fast & Vision Capable) to analyze your ${photoAttachments.length} image(s)?`
+        `The active model (${state.activeModel}) cannot see images.\n\nSwitch to ${visionModel.name} to analyze your ${photoAttachments.length} image(s)?`
       );
       if (switchVision) {
-        selectModel("gemini-2.0-flash");
+        selectModel(visionModel.id, visionModel.provider);
       } else {
-        showToast("Please switch to a vision model (e.g. Gemini 2.0 Flash) or remove images.", "warning");
+        showToast(`Switch to an image-capable model (e.g. ${visionModel.name}) or remove the images.`, "warning");
         return;
       }
     }
@@ -4043,6 +4245,7 @@ async function sendMessage() {
   appendMessageElement(userMsg, currentChat.messages.length - 1);
   scrollToBottom();
   sfx.playPop();
+  } // end !regenerate
 
   // Capture request metadata upfront before asynchronous dispatch
   const turnModel = state.activeModel;
@@ -4180,7 +4383,7 @@ async function sendMessage() {
         systemPrompt: state.systemPrompt,
         skillPrompt: state.activeSkill ? state.activeSkill.instructions : "",
         temperature: state.temperature,
-        apiKey: (state.apiKey && (state.apiKey.startsWith("gsk_") || state.apiKey.startsWith("AIza") || state.apiKey.startsWith("csk-"))) ? state.apiKey : "",
+        apiKey: userKeyForProvider(turnProvider),
         appToken: state.appToken
       }),
       signal: state.abortController.signal
@@ -4208,6 +4411,7 @@ async function sendMessage() {
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
 
+    let servedModelChecked = false;
     let renderScheduled = false;
     function scheduleRender() {
       if (renderScheduled) return;
@@ -4241,7 +4445,32 @@ async function sendMessage() {
 
           try {
             const data = JSON.parse(payload);
-            if (data.error) throw new Error(data.error);
+            if (data.error) {
+              const streamErr = new Error(data.error);
+              streamErr.isStreamError = true;
+              throw streamErr;
+            }
+
+            if (data.notice) {
+              showToast(data.notice, "info", { duration: 8000 });
+              continue;
+            }
+
+            // Attribute the reply to the model that ACTUALLY answered (server may fall back on limits)
+            if (data.model && !servedModelChecked) {
+              servedModelChecked = true;
+              const servedId = data.provider === "ollama" ? `ollama/${data.model}` : data.model;
+              if (servedId !== botMsg.model && !servedId.endsWith(botMsg.model) && !botMsg.model.endsWith(data.model)) {
+                const servedEntry = (state.models || []).find(m => m.id === servedId);
+                botMsg.requestedModel = botMsg.model;
+                botMsg.model = servedId;
+                botMsg.provider = data.provider || botMsg.provider;
+                botMsg.modelName = servedEntry ? servedEntry.name : servedId;
+                const tag = botRow.querySelector(".bot-model-tag");
+                if (tag) tag.textContent = `🤖 ${botMsg.modelName} (fallback)`;
+                showToast(`${turnModelName} was unavailable, so ${botMsg.modelName} answered instead.`, "warning", { duration: 7000 });
+              }
+            }
 
             if (data.reasoning) {
               botMsg.reasoning += data.reasoning;
@@ -4253,6 +4482,7 @@ async function sendMessage() {
               scheduleRender();
             }
           } catch (e) {
+            if (e && e.isStreamError) throw e;
             if (payload !== "[DONE]") {
               console.warn("SSE parse error", e);
             }
@@ -4286,7 +4516,8 @@ async function sendMessage() {
     if (err.name === "AbortError") {
       botMsg.content += "\n\n*(Generation stopped by user)*";
     } else {
-      botMsg.content = `⚠️ **Error:** ${err.message}`;
+      const partial = botMsg.content && err.isStreamError ? `${botMsg.content}\n\n` : "";
+      botMsg.content = `${partial}⚠️ **Error:** ${err.message}`;
       showToast(err.message, "error");
       const lower = (err.message || "").toLowerCase();
       if (err.keyUrl || err.provider || lower.includes("no api key found")) {
@@ -4299,6 +4530,9 @@ async function sendMessage() {
             if (keyInput) keyInput.focus();
           }, 300);
         }
+      } else if (lower.includes("app_api_token")) {
+        // Instance access-token problem: the provider key is fine, so never wipe it.
+        botMsg.content = `⚠️ **Access token required:** ${err.message}\n\nEnter this deployment's access token in **Settings ⚙️ → Instance Access Token**.`;
       } else if (
         lower.includes("no server api key found") ||
         lower.includes("invalid api key") ||
@@ -4372,16 +4606,30 @@ async function computeSimilarity() {
       throw new Error(data.error || "Embeddings calculation failed");
     }
 
-    const vecA = data.data[0].embedding;
-    const vecB = data.data[1].embedding;
+    const vecA = data.data?.[0]?.embedding;
+    const vecB = data.data?.[1]?.embedding;
+    if (!Array.isArray(vecA) || !Array.isArray(vecB) || vecA.length !== vecB.length || vecA.length === 0) {
+      throw new Error("The embedding service returned vectors with mismatched or missing dimensions.");
+    }
     const sim = cosineSimilarity(vecA, vecB);
-    const pct = Math.max(0, Math.min(100, Math.round(sim * 100)));
+    const isSemantic = data.kind === "semantic";
+    const scoreLabel = DOM.similarityResultCard.querySelector(".score-label");
+    if (scoreLabel) scoreLabel.textContent = isSemantic ? "Semantic Similarity:" : "Lexical Overlap (not meaning):";
 
     DOM.similarityResultCard.style.display = "flex";
-    DOM.similarityPercentage.textContent = `${pct}% Match`;
+    if (sim === null) {
+      DOM.similarityPercentage.textContent = "N/A";
+      DOM.similarityMeterFill.style.width = "0%";
+      DOM.embedMetaDetails.textContent = `Model: ${data.model} | One of the texts has no letters or digits to compare.`;
+      showToast("Nothing comparable: one text contains no letters or digits.", "warning");
+      return;
+    }
+    const pct = Math.max(0, Math.min(100, Math.round(sim * 100)));
+    DOM.similarityPercentage.textContent = `${pct}% ${isSemantic ? "Match" : "Overlap"}`;
     DOM.similarityMeterFill.style.width = `${pct}%`;
-    DOM.embedMetaDetails.textContent = `Model: ${data.model} | Vector Dimensions: ${vecA.length} | Cosine: ${sim.toFixed(4)}`;
-    showToast("Semantic similarity computed successfully!", "success");
+    DOM.embedMetaDetails.textContent = `Model: ${data.model} | Vector Dimensions: ${vecA.length} | Cosine: ${sim.toFixed(4)}` +
+      (isSemantic ? "" : " | Lexical models score shared words/characters; paraphrases with different wording score low.");
+    showToast(isSemantic ? "Semantic similarity computed." : "Lexical overlap computed.", "success");
   } catch (err) {
     showToast(err.message, "error");
   } finally {
@@ -4397,16 +4645,56 @@ function cosineSimilarity(vecA, vecB) {
     normA += vecA[i] * vecA[i];
     normB += vecB[i] * vecB[i];
   }
+  // A zero vector has no direction: report "not comparable" instead of a fabricated NaN/100% score
+  if (!normA || !normB) return null;
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
 // ==========================================================
 // EVENT LISTENERS & INITIALIZATION
 // ==========================================================
+// Accessible modal focus management: move focus in on open, trap Tab, restore focus on close.
+function initModalFocusManagement() {
+  if (typeof MutationObserver === "undefined") return;
+  const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  const visibleFocusables = (root) => [...root.querySelectorAll(FOCUSABLE)].filter(el => el.offsetParent !== null || el === document.activeElement);
+  document.querySelectorAll(".modal-backdrop").forEach(backdrop => {
+    let returnFocusTo = null;
+    let wasOpen = backdrop.classList.contains("open");
+    new MutationObserver(() => {
+      const isOpen = backdrop.classList.contains("open");
+      if (isOpen === wasOpen) return;
+      wasOpen = isOpen;
+      if (isOpen) {
+        returnFocusTo = document.activeElement;
+        setTimeout(() => {
+          const dialog = backdrop.querySelector('[role="dialog"]') || backdrop;
+          if (dialog.contains(document.activeElement)) return;
+          const target = visibleFocusables(dialog).find(el => !el.classList.contains("modal-close")) || dialog;
+          if (target === dialog && !dialog.hasAttribute("tabindex")) dialog.setAttribute("tabindex", "-1");
+          try { target.focus({ preventScroll: true }); } catch {}
+        }, 30);
+      } else if (returnFocusTo && document.contains(returnFocusTo)) {
+        try { returnFocusTo.focus({ preventScroll: true }); } catch {}
+        returnFocusTo = null;
+      }
+    }).observe(backdrop, { attributes: true, attributeFilter: ["class"] });
+    backdrop.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab" || !backdrop.classList.contains("open")) return;
+      const items = visibleFocusables(backdrop);
+      if (items.length === 0) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+  });
+}
+
 let eventsInitialized = false;
 function initEvents() {
   if (eventsInitialized) return;
   eventsInitialized = true;
+  initModalFocusManagement();
   // Chat input auto-expand & send on Enter
   DOM.chatInput.addEventListener("input", () => {
     DOM.chatInput.style.height = "auto";
@@ -4694,9 +4982,14 @@ function initEvents() {
   // Custom Embedding Model
   DOM.applyCustomEmbeddingBtn.addEventListener("click", () => {
     const custom = DOM.customEmbeddingModelInput.value.trim();
-    if (custom) {
-      selectEmbeddingModel(custom);
+    if (!custom) return;
+    // Only models the server can actually compute are accepted (no paid/remote embedding APIs)
+    const known = (state.embeddingModels || []).some(m => m.id === custom);
+    if (!known) {
+      showToast(`"${custom}" is not available. Supported: ${(state.embeddingModels || []).map(m => m.id).join(", ")}.`, "error");
+      return;
     }
+    selectEmbeddingModel(custom);
   });
 
   // Compute Similarity in Tester

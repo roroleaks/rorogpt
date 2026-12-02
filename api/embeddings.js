@@ -1,66 +1,101 @@
 // 100% Free Lexical & Local Semantic Embeddings Calculator (Zero Paid Credits Required)
-import { handleCors } from "./_security.js";
+import { handleCors, enforceRateLimit } from "./_security.js";
 
 export const CURATED_EMBEDDING_MODELS = [
   {
     id: "free-lexical-vector",
-    name: "Roro Fast Lexical Embeddings (100% Free)",
+    name: "Roro Lexical Vectors (Local, Free)",
     dimensions: 256,
-    description: "Built-in local lexical (TF-IDF + character n-gram) vector model. Instant computation with zero API cost."
+    kind: "lexical",
+    description: "Built-in hashed word + character-trigram vectors. Measures shared words and spelling, not meaning: paraphrases with different words score low. Instant, private, zero API cost. Works with any script (Latin, Arabic, CJK, etc.)."
   },
   {
     id: "free-fast-vector", // Backward-compatible alias for free-lexical-vector
-    name: "Roro Fast Lexical Embeddings (100% Free)",
+    name: "Roro Lexical Vectors (Local, Free)",
     dimensions: 256,
-    description: "Built-in local lexical (TF-IDF + character n-gram) vector model. Instant computation with zero API cost."
+    kind: "lexical",
+    description: "Alias of free-lexical-vector. Measures shared words and spelling, not meaning."
   },
   {
     id: "free-multilingual-ngram",
-    name: "Roro Multilingual Vector Embeddings (100% Free)",
+    name: "Roro Multilingual Character N-grams (Local, Free)",
     dimensions: 512,
-    description: "Subword character n-gram cosine model supporting 50+ languages with zero cost."
+    kind: "lexical",
+    description: "Hashed character 2-4-gram vectors inside each word, with accents/diacritics folded. More tolerant of word forms (e.g. Arabic prefixes, plurals, typos) than the word model, but still lexical: it does not understand meaning or translate between languages."
   },
   {
     id: "free-ollama-embed",
     name: "Ollama nomic-embed-text (Local Semantic)",
     dimensions: 768,
-    description: "Local semantic embedding model powered by nomic-embed-text via Ollama. 100% private, free, and runs on your local machine."
+    kind: "semantic",
+    description: "True semantic embeddings from nomic-embed-text via a local Ollama install (ollama pull nomic-embed-text). Captures meaning and paraphrases. Only available when RoroGPT runs on the same computer as Ollama — not on the hosted site."
   }
 ];
 
-// Lightweight local vector computation (TF-IDF & Character N-Gram)
-function computeLocalEmbedding(text, dimensions = 256) {
-  const clean = text.toLowerCase().replace(/[^\w\s]/g, " ");
-  const words = clean.split(/\s+/).filter(Boolean);
-  const vector = new Array(dimensions).fill(0);
-
-  // Hash words into vector space
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
-    let hash = 0;
-    for (let c = 0; c < word.length; c++) {
-      hash = (hash * 31 + word.charCodeAt(c)) & 0xffffffff;
-    }
-    const idx = Math.abs(hash) % dimensions;
-    vector[idx] += 1.0 / (1.0 + Math.log(1 + i));
+// FNV-1a 32-bit hash (stable, well-distributed for short strings)
+function fnv1a(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
   }
+  return h >>> 0;
+}
 
-  // Also hash character tri-grams for subword similarity
-  for (let i = 0; i < clean.length - 2; i++) {
-    const tri = clean.slice(i, i + 3);
-    let hash = 0;
-    for (let c = 0; c < tri.length; c++) {
-      hash = (hash * 37 + tri.charCodeAt(c)) & 0xffffffff;
-    }
-    const idx = Math.abs(hash) % dimensions;
-    vector[idx] += 0.5;
-  }
+// Unicode-aware normalisation: lowercase, fold accents/Arabic diacritics (harakat, tatweel),
+// unify common Arabic letter variants, keep letters & digits of every script.
+export function normalizeForEmbedding(text) {
+  return String(text)
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[\u0300-\u036f\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[\u0622\u0623\u0625]/g, "\u0627") // آ أ إ -> ا
+    .replace(/\u0629/g, "\u0647")               // ة -> ه
+    .replace(/\u0649/g, "\u064A")               // ى -> ي
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
 
-  // Normalize vector to unit length
+function addHashed(vector, key, weight) {
+  const h = fnv1a(key);
+  // Signed hashing halves collision bias
+  vector[h % vector.length] += (h & 0x80000000) ? -weight : weight;
+}
+
+function unitNormalize(vector) {
   let norm = 0;
-  for (let v of vector) norm += v * v;
-  norm = Math.sqrt(norm) || 1;
+  for (const v of vector) norm += v * v;
+  norm = Math.sqrt(norm);
+  if (!norm) return vector; // all-zero stays all-zero (caller reports "no comparable content")
   return vector.map(v => v / norm);
+}
+
+// Local lexical vector: hashed words (+ sublinear TF) and padded character trigrams per word.
+export function computeLocalEmbedding(text, dimensions = 256, mode = "lexical") {
+  const clean = normalizeForEmbedding(text);
+  const words = clean ? clean.split(" ") : [];
+  const vector = new Array(dimensions).fill(0);
+  const tf = new Map();
+  for (const w of words) tf.set(w, (tf.get(w) || 0) + 1);
+
+  for (const [word, count] of tf) {
+    const tfw = 1 + Math.log(count);
+    if (mode === "ngram") {
+      const padded = `<${word}>`;
+      const grams = [];
+      for (let n = 2; n <= 4; n++) {
+        for (let i = 0; i + n <= padded.length; i++) grams.push(padded.slice(i, i + n));
+      }
+      const w = tfw / Math.sqrt(grams.length || 1);
+      for (const g of grams) addHashed(vector, "g:" + g, w);
+      addHashed(vector, "w:" + word, tfw * 0.5);
+    } else {
+      addHashed(vector, "w:" + word, tfw);
+      const padded = `<${word}>`;
+      for (let i = 0; i + 3 <= padded.length; i++) addHashed(vector, "t:" + padded.slice(i, i + 3), 0.35 * tfw);
+    }
+  }
+  return unitNormalize(vector);
 }
 
 export default async function handler(req, res) {
@@ -77,6 +112,11 @@ export default async function handler(req, res) {
 
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed. Use POST or GET." });
+  }
+
+  // Bound CPU use from scripted batch requests (100 x 100K chars per call is otherwise unlimited)
+  if (!enforceRateLimit(req, res, "embeddings")) {
+    return;
   }
 
   let body = req.body;
@@ -137,6 +177,11 @@ export default async function handler(req, res) {
 
   // If local Ollama semantic embedding model requested, lazily proxy or return 503 if unreachable
   if (selectedModel.id === "free-ollama-embed") {
+    if (process.env.VERCEL) {
+      return res.status(503).json({
+        error: "Ollama semantic embeddings only work when RoroGPT runs on your own computer next to Ollama. On the hosted site, use a local lexical model instead."
+      });
+    }
     const ollamaBase = (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
     try {
       const ollamaRes = await fetch(`${ollamaBase}/v1/embeddings`, {
@@ -153,7 +198,8 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         model: selectedModel.id,
-        dimensions: selectedModel.dimensions,
+        kind: selectedModel.kind,
+        dimensions: Array.isArray(ollamaData?.data?.[0]?.embedding) ? ollamaData.data[0].embedding.length : selectedModel.dimensions,
         data: ollamaData.data,
         usage: ollamaData.usage || { prompt_tokens: inputs.reduce((acc, t) => acc + t.length, 0), total_tokens: 0 }
       });
@@ -170,12 +216,13 @@ export default async function handler(req, res) {
   const data = inputs.map((text, idx) => ({
     object: "embedding",
     index: idx,
-    embedding: computeLocalEmbedding(String(text), dims)
+    embedding: computeLocalEmbedding(String(text), dims, selectedModel.id === "free-multilingual-ngram" ? "ngram" : "lexical")
   }));
 
   return res.status(200).json({
     success: true,
     model: selectedModel.id,
+    kind: selectedModel.kind,
     dimensions: dims,
     data,
     usage: { prompt_tokens: inputs.reduce((acc, t) => acc + t.length, 0), total_tokens: 0 }

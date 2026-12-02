@@ -8,6 +8,64 @@ import {
 
 const GROQ_FALLBACK_MODEL = process.env.GROQ_FALLBACK_MODEL || "qwen/qwen3.8-27b";
 const GROQ_FALLBACK_REASONING_MODEL = process.env.GROQ_FALLBACK_REASONING_MODEL || "openai/gpt-oss-120b";
+// Privacy: a model the user picked as "Local / Offline" must never be silently answered by a
+// cloud provider. Cloud fallback for Ollama is strictly opt-in by the server operator.
+const OLLAMA_CLOUD_FALLBACK = process.env.OLLAMA_CLOUD_FALLBACK === "true";
+
+export function ollamaUnreachableMessage(model) {
+  if (process.env.VERCEL) {
+    return `Local Ollama models only work when RoroGPT runs on your own computer (npm start) with Ollama installed. The hosted site cannot reach Ollama on your PC. Your message was NOT sent to any cloud provider — pick a Groq, Gemini or Cerebras model instead.`;
+  }
+  const base = (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
+  return `Could not reach local Ollama at ${base}. Make sure Ollama is running and the model is installed (ollama pull ${model}). Your message was NOT sent to any cloud provider.`;
+}
+
+// Remove provider account identifiers and upsell links from upstream error text before it reaches users.
+export function sanitizeProviderError(msg) {
+  return String(msg || "")
+    .replace(/\s*in organization `?org_[A-Za-z0-9]+`?/gi, "")
+    .replace(/\borg_[A-Za-z0-9]{8,}\b/g, "[org]")
+    .replace(/\s*service tier `?[a-z_]+`?/gi, "")
+    .replace(/https?:\/\/[^\s)]+/g, "")
+    .replace(/Need more tokens\?[^.]*?(\.|$)/gi, "")
+    .replace(/Upgrade to Dev Tier[^.]*?(\.|$)/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+// Parse catalog context labels ("131K", "4K", "1M") into an approximate token count.
+export function parseContextTokens(label) {
+  const m = /^(\d+(?:\.\d+)?)\s*([KM])$/i.exec(String(label || "").trim());
+  if (!m) return null;
+  return Math.round(parseFloat(m[1]) * (m[2].toUpperCase() === "M" ? 1000000 : 1024));
+}
+
+// Conservative token estimate (~2.5 chars/token covers Arabic & code, which tokenize worse than English).
+function estimateTokens(msg) {
+  const c = msg.content;
+  if (typeof c === "string") return Math.ceil(c.length / 2.5) + 4;
+  if (Array.isArray(c)) return c.reduce((a, p) => a + (p?.type === "text" ? Math.ceil((p.text || "").length / 2.5) : 1100), 4);
+  return 4;
+}
+
+/**
+ * Drops the oldest turns so the request fits the model's context window. The system prompt and the
+ * newest user message are always kept. Returns { messages, dropped }.
+ */
+export function fitMessagesToContext(formatted, budgetTokens) {
+  if (!budgetTokens || formatted.length <= 2) return { messages: formatted, dropped: 0 };
+  const system = formatted[0]?.role === "system" ? [formatted[0]] : [];
+  const rest = formatted.slice(system.length);
+  let total = [...system, ...rest].reduce((a, m) => a + estimateTokens(m), 0);
+  let dropped = 0;
+  while (total > budgetTokens && rest.length > 1) {
+    total -= estimateTokens(rest.shift());
+    dropped++;
+  }
+  // Never start the history with an orphaned assistant turn
+  while (rest.length > 1 && rest[0].role === "assistant") { rest.shift(); dropped++; }
+  return { messages: [...system, ...rest], dropped };
+}
 
 // Injectable fetch adapter for deterministic testing without external API calls
 let chatFetchAdapter = null;
@@ -175,6 +233,7 @@ export default async function handler(req, res) {
 
   // 4. API Key Resolution and Strict Provider Key Isolation
   let finalApiKey = "";
+  let usingClientKey = false;
 
   if (providerConfig.requiresKey) {
     if (rawApiKey) {
@@ -191,15 +250,19 @@ export default async function handler(req, res) {
 
       const expectedPrefix = providerConfig.keyPrefix;
       const isValidFormat = expectedPrefix ? (rawApiKey.startsWith(expectedPrefix) && rawApiKey.length >= 15) : true;
-      const envKey = (process.env[providerConfig.envKeyName] || "").trim();
 
-      if (isValidFormat) {
-        finalApiKey = rawApiKey;
-      } else if (envKey) {
-        finalApiKey = envKey;
-      } else {
-        finalApiKey = rawApiKey;
+      // SECURITY: A client-supplied key is used as-is or rejected. It must NEVER be
+      // silently swapped for the server's key — a junk "apiKey" would otherwise bypass
+      // the production auth gate (checkAuth treats a client key as self-funded) and drain
+      // the operator's provider quota.
+      if (!isValidFormat) {
+        return res.status(400).json({
+          error: `The API key in Settings does not look like a valid ${providerConfig.name} key (expected it to start with '${expectedPrefix}'). Fix or clear it in Settings ⚙️.`,
+          provider: resolvedProvider
+        });
       }
+      finalApiKey = rawApiKey;
+      usingClientKey = true;
     } else {
       // Use strictly the server-configured environment variable for this specific provider
       const envKey = (process.env[providerConfig.envKeyName] || "").trim();
@@ -246,13 +309,23 @@ export default async function handler(req, res) {
       : `=== Active Skill Instructions ===\n${skillPrompt.trim()}\n=== End Skill Instructions ===`;
   }
 
-  const formattedMessages = formatMessagesForProvider(messages, effectiveSystemPrompt, isVisionModel);
+  const formattedAll = formatMessagesForProvider(messages, effectiveSystemPrompt, isVisionModel);
+
+  // Fit the conversation into the model's context window (small models such as ALLaM have 4K).
+  const contextTokens = resolvedProvider === "ollama" ? null : parseContextTokens(modelEntry.context);
+  const maxTokens = contextTokens ? Math.min(3500, Math.floor(contextTokens / 2)) : 3500;
+  const inputBudget = contextTokens ? contextTokens - maxTokens - 256 : null;
+  const { messages: formattedMessages, dropped: droppedTurns } = fitMessagesToContext(formattedAll, inputBudget);
+
+  const safeTemperature = typeof temperature === "number" && Number.isFinite(temperature)
+    ? Math.min(2, Math.max(0, temperature))
+    : 0.7;
 
   const payload = {
     model: targetModel,
     messages: formattedMessages,
-    temperature: typeof temperature === "number" ? temperature : 0.7,
-    max_tokens: 3500,
+    temperature: safeTemperature,
+    max_tokens: maxTokens,
     stream: true
   };
 
@@ -273,7 +346,7 @@ export default async function handler(req, res) {
       // If local Ollama returned an error (e.g. 404 model not pulled), trigger fallback if Groq key is available
       if (!upstreamRes.ok && resolvedProvider === "ollama") {
         const fallbackGroqKey = (process.env.GROQ_API_KEY || "").trim();
-        if (fallbackGroqKey) {
+        if (fallbackGroqKey && OLLAMA_CLOUD_FALLBACK) {
           console.warn(`[RoroGPT API] Local Ollama returned status ${upstreamRes.status}; falling back to Groq reasoning model.`);
           resolvedProvider = "groq";
           const isReasoning = targetModel.includes("r1") || targetModel.includes("deepseek");
@@ -296,7 +369,7 @@ export default async function handler(req, res) {
       }
     } catch (connectErr) {
       const fallbackGroqKey = (process.env.GROQ_API_KEY || "").trim();
-      if (resolvedProvider === "ollama" && fallbackGroqKey) {
+      if (resolvedProvider === "ollama" && fallbackGroqKey && OLLAMA_CLOUD_FALLBACK) {
         console.warn(`[RoroGPT API] Local Ollama not reachable (${connectErr.message}); falling back to Groq reasoning model.`);
         resolvedProvider = "groq";
         const isReasoning = targetModel.includes("r1") || targetModel.includes("deepseek");
@@ -315,6 +388,8 @@ export default async function handler(req, res) {
           body: JSON.stringify(payload),
           signal: abortController.signal
         });
+      } else if (resolvedProvider === "ollama") {
+        return res.status(503).json({ error: ollamaUnreachableMessage(targetModel), provider: "ollama" });
       } else {
         throw connectErr;
       }
@@ -347,7 +422,9 @@ export default async function handler(req, res) {
       const fallbackGroqKey = (process.env.GROQ_API_KEY || "").trim();
 
       // Gracefully fall back to server's verified Groq key if client key or current provider key is invalid
-      if (isAuthError && fallbackGroqKey && (finalApiKey !== fallbackGroqKey || resolvedProvider !== "groq")) {
+      // Only for server-funded requests (misconfigured server key). Never when the user brought
+      // their own key: that would let any fake key spend the operator's Groq quota.
+      if (isAuthError && !usingClientKey && fallbackGroqKey && (finalApiKey !== fallbackGroqKey || resolvedProvider !== "groq")) {
         console.warn(`[RoroGPT API] Upstream authentication failed for ${resolvedProvider} (${errorMsg}); gracefully falling back to server Groq key.`);
         resolvedProvider = "groq";
         targetModel = GROQ_FALLBACK_MODEL;
@@ -431,9 +508,14 @@ export default async function handler(req, res) {
             errorMsg = `${cleanRateLimitMsg} (Tip: Please wait a few seconds and try again, or switch to GPT OSS 120B, Gemini 2.0 Flash, or Local Ollama.)`.trim();
           }
 
+          if (resolvedProvider === "ollama" && upstreamRes.status === 404) {
+            errorMsg = `The model '${targetModel}' is not installed in your local Ollama. Run: ollama pull ${targetModel}`;
+          }
+
           return res.status(upstreamRes.status).json({
-            error: errorMsg,
-            status: upstreamRes.status
+            error: sanitizeProviderError(errorMsg),
+            status: upstreamRes.status,
+            provider: resolvedProvider
           });
         }
       }
@@ -450,6 +532,40 @@ export default async function handler(req, res) {
 
     res.write(": connected\n\n");
 
+    if (droppedTurns > 0) {
+      res.write(`data: ${JSON.stringify({ notice: `Conversation is longer than ${modelEntry.name}'s context window: the ${droppedTurns} oldest message(s) were not sent this turn.` })}\n\n`);
+    }
+
+    let truncatedByLength = false;
+    // Parses one upstream SSE data payload and forwards content/reasoning/errors to the client.
+    const forward = (rawData) => {
+      if (rawData === "[DONE]") return;
+      let parsed;
+      try {
+        parsed = JSON.parse(rawData);
+      } catch {
+        return; // Ignore malformed upstream fragments rather than leaking raw provider text
+      }
+      if (parsed?.error) {
+        const msg = typeof parsed.error === "string" ? parsed.error : (parsed.error.message || "Provider stream error");
+        res.write(`data: ${JSON.stringify({ error: sanitizeProviderError(msg) })}\n\n`);
+        return;
+      }
+      const choice = parsed.choices?.[0] || {};
+      if (choice.finish_reason === "length") truncatedByLength = true;
+      const delta = choice.delta || {};
+      const content = delta.content || "";
+      const reasoning = delta.reasoning || delta.reasoning_content || "";
+      if (content || reasoning) {
+        res.write(`data: ${JSON.stringify({
+          content,
+          reasoning,
+          model: parsed.model || targetModel,
+          provider: resolvedProvider
+        })}\n\n`);
+      }
+    };
+
     const reader = upstreamRes.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
@@ -464,60 +580,16 @@ export default async function handler(req, res) {
 
       for (const line of lines) {
         const trimmed = line.trim();
-        if (!trimmed) continue;
-        if (trimmed.startsWith("data: ")) {
-          const rawData = trimmed.slice(6);
-          if (rawData === "[DONE]") {
-            continue;
-          }
-
-          try {
-            const parsed = JSON.parse(rawData);
-            const delta = parsed.choices?.[0]?.delta || {};
-            const content = delta.content || "";
-            const reasoning = delta.reasoning || delta.reasoning_content || "";
-
-            if (content || reasoning) {
-              const clientPayload = JSON.stringify({
-                content,
-                reasoning,
-                model: parsed.model || targetModel,
-                provider: resolvedProvider
-              });
-              res.write(`data: ${clientPayload}\n\n`);
-            }
-          } catch {
-            res.write(`${trimmed}\n\n`);
-          }
-        }
+        if (trimmed.startsWith("data:")) forward(trimmed.slice(5).trim());
       }
     }
 
-    if (buffer && buffer.trim()) {
-      const line = buffer.trim();
-      if (line.startsWith("data: ")) {
-        const rawData = line.slice(6);
-        if (rawData !== "[DONE]") {
-          try {
-            const parsed = JSON.parse(rawData);
-            const delta = parsed.choices?.[0]?.delta || {};
-            const content = delta.content || "";
-            const reasoning = delta.reasoning || delta.reasoning_content || "";
+    if (buffer && buffer.trim().startsWith("data:")) {
+      forward(buffer.trim().slice(5).trim());
+    }
 
-            if (content || reasoning) {
-              const clientPayload = JSON.stringify({
-                content,
-                reasoning,
-                model: parsed.model || targetModel,
-                provider: resolvedProvider
-              });
-              res.write(`data: ${clientPayload}\n\n`);
-            }
-          } catch {
-            res.write(`${line}\n\n`);
-          }
-        }
-      }
+    if (truncatedByLength) {
+      res.write(`data: ${JSON.stringify({ notice: `The reply reached the ${maxTokens}-token output limit and was cut off. Ask the model to "continue" for the rest.` })}\n\n`);
     }
 
     res.write("data: [DONE]\n\n");

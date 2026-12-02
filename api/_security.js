@@ -240,10 +240,13 @@ export function checkAuth(req, res) {
     }
   });
 
-  const hasClientKey = Boolean(
-    (req.body && typeof req.body === "object" && req.body.apiKey) ||
-    req.headers["x-provider-key"]
-  );
+  // A request only counts as "self-funded" when it carries a plausibly formatted provider key.
+  // /api/chat then uses that key exclusively (never the server's), so a fake key cannot spend
+  // the operator's quota.
+  const looksLikeProviderKey = (k) => typeof k === "string" && /^(gsk_|AIza|csk-)[A-Za-z0-9_\-]{11,}$/.test(k.trim());
+  const hasClientKey =
+    looksLikeProviderKey(req.body && typeof req.body === "object" ? req.body.apiKey : "") ||
+    looksLikeProviderKey(req.headers["x-provider-key"]);
 
   if (isSameOrigin || isAppDomain || hasClientKey) {
     return true;
@@ -326,6 +329,8 @@ export function enforceRateLimit(req, res, actionType = "chat") {
   const windowMs = parseInt(process.env.RATE_LIMIT_WINDOW_MS || "60000", 10);
   const maxRequests = actionType === "chat"
     ? parseInt(process.env.RATE_LIMIT_MAX_CHAT || "30", 10)
+    : actionType === "embeddings"
+    ? parseInt(process.env.RATE_LIMIT_MAX_EMBED || "60", 10)
     : parseInt(process.env.RATE_LIMIT_MAX_FETCH || "20", 10);
 
   const result = rateLimiter.check(key, windowMs, maxRequests);
