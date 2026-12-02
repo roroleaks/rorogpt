@@ -880,7 +880,8 @@ async function fetchModels() {
       state.models = data.models;
       // Preserves user-selected model even before API key is entered
     }
-    updateApiKeyBadge(data.hasServerKey);
+    state.hasServerKey = Boolean(data.hasServerKey);
+    updateApiKeyBadge(state.hasServerKey);
   } catch {
     // Fallback model list (Free-tier models: Groq, Gemini, Ollama)
     state.models = [
@@ -950,6 +951,8 @@ async function fetchModels() {
 
 function updateApiKeyBadge(hasServerKey) {
   if (!DOM.apiKeyStatusBadge) return;
+  // Callers that refresh the badge (model switch, settings save) must not forget the server's keys
+  if (typeof hasServerKey !== "boolean" || (hasServerKey === false && state.hasServerKey)) hasServerKey = Boolean(state.hasServerKey);
   const k = (state.apiKey || "").trim();
   const hasUserKey = k.length > 5;
   const dot = DOM.apiKeyStatusBadge.querySelector(".status-dot");
@@ -2106,6 +2109,7 @@ function renderAttachmentsTray() {
     nameSpan.className = "chip-name";
     nameSpan.title = att.name || "";
     nameSpan.textContent = att.name || "Attachment";
+    nameSpan.title = att.name || "Attachment";
 
     const metaSpan = document.createElement("span");
     metaSpan.className = "chip-meta";
@@ -2255,12 +2259,27 @@ async function handleDocumentFiles(files) {
       continue;
     }
 
+    const ext0 = file.name.split(".").pop().toLowerCase();
+    if (["png", "jpg", "jpeg", "webp", "gif"].includes(ext0)) {
+      handlePhotoFiles([file]);
+      continue;
+    }
+
+    // Visible "reading…" chip so Send waits for this file instead of silently dropping it
+    const placeholder = {
+      id: "att_doc_" + Date.now() + "_" + Math.random().toString(36).substr(2, 4),
+      type: "document",
+      name: file.name,
+      size: file.size,
+      meta: "Reading…",
+      isProcessing: true,
+      createdAt: Date.now()
+    };
+    state.attachments.push(placeholder);
+    renderAttachmentsTray();
+
     try {
-      const ext = file.name.split(".").pop().toLowerCase();
-      if (["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) {
-        handlePhotoFiles([file]);
-        continue;
-      }
+      const ext = ext0;
       let extractedText = "";
       let pageCount = null;
 
@@ -2287,7 +2306,18 @@ async function handleDocumentFiles(files) {
         extractedText = result.value;
       } else {
         // Plain text, Markdown, CSV, JSON, code files (.js, .py, .ts, etc.)
+        // Reject binary files (executables, archives, media…) instead of sending garbage to the model
         extractedText = await file.text();
+        const sample = extractedText.slice(0, 8192);
+        let suspicious = 0;
+        for (let i = 0; i < sample.length; i++) {
+          const c = sample.charCodeAt(i);
+          if (c === 0) { suspicious = sample.length; break; }
+          if (c < 9 || (c > 13 && c < 32) || c === 0xFFFD) suspicious++; // control chars / invalid UTF-8
+        }
+        if (sample.length > 0 && suspicious / sample.length > 0.05) {
+          throw new Error("This looks like a binary file. Attach text, code, CSV/JSON, Markdown, PDF or DOCX files.");
+        }
       }
 
       if (!extractedText.trim()) {
@@ -2306,21 +2336,17 @@ async function handleDocumentFiles(files) {
       if (pageCount) metaParts.push(`${pageCount} pages`);
       if (isTruncated) metaParts.push("Truncated");
 
-      const attachment = {
-        id: "att_doc_" + Date.now() + "_" + Math.random().toString(36).substr(2, 4),
-        type: "document",
-        name: file.name,
-        size: file.size,
+      Object.assign(placeholder, {
         mimeType: file.type || "text/plain",
         textContent: extractedText,
-        meta: metaParts.join(" • "),
-        createdAt: Date.now()
-      };
-
-      state.attachments.push(attachment);
+        meta: metaParts.join(" • ")
+      });
+      delete placeholder.isProcessing;
       renderAttachmentsTray();
     } catch (err) {
-      showToast(`Failed to parse "${file.name}": ${err.message}`, "error", { dedupeKey: "doc-parse-error" });
+      state.attachments = state.attachments.filter(a => a !== placeholder);
+      renderAttachmentsTray();
+      showToast(`Failed to read "${file.name}": ${err.message}`, "error", { dedupeKey: `doc-parse-error:${file.name}` });
     }
   }
 }
@@ -2369,6 +2395,8 @@ function getImageDimensionsFromBytes(bytes) {
   }
   return null;
 }
+
+const CHAT_IMAGE_MAX_BYTES = 600 * 1024;
 
 async function normalizeImageForAI(source, options = {}) {
   const maxDimension = options.maxDimension || 2048;
@@ -2610,9 +2638,10 @@ async function handlePhotoFiles(files) {
 
     try {
       // Normalize image with shared client-side helper
+      // 600 KB per photo is plenty for vision models and keeps multi-photo messages under the 2 MB request limit
       const normalized = await normalizeImageForAI(file, {
         maxDimension: 2048,
-        maxPayloadBytes: 4 * 1024 * 1024,
+        maxPayloadBytes: CHAT_IMAGE_MAX_BYTES,
         quality: 0.85
       });
 
@@ -2775,7 +2804,7 @@ async function useCapturedPhoto() {
     // Normalize camera snapshot using shared normalization helper
     const normalized = await normalizeImageForAI(state.capturedPhotoData, {
       maxDimension: 2048,
-      maxPayloadBytes: 4 * 1024 * 1024,
+      maxPayloadBytes: CHAT_IMAGE_MAX_BYTES,
       quality: 0.85
     });
 
@@ -4321,12 +4350,56 @@ function speakText(text, btn) {
 // ==========================================================
 // SEND MESSAGE & STREAMING COMPLETION
 // ==========================================================
+// ----------------------------------------------------------
+// Request-size budget for chat history (server body limit is 2 MB)
+// ----------------------------------------------------------
+const HISTORY_IMAGE_TURNS = 2;        // re-send photos only for the last 2 user messages
+const HISTORY_DOC_TURNS = 3;          // re-send attached document text only for the last 3 user messages
+const MAX_REQUEST_CHARS = 1500000;    // keep the JSON body comfortably under the 2 MB server limit
+
+function stripAttachmentBlocks(content) {
+  if (typeof content !== "string" || !/--- \[ATTACHED (DOCUMENTS|WEBSITES)\] ---/.test(content)) return content;
+  const names = [...content.matchAll(/\[(?:Document|URL): ([^\]]+)\]/g)].map(m => m[1]);
+  const qIdx = content.indexOf("--- [USER QUESTION] ---");
+  const question = qIdx >= 0 ? content.slice(qIdx + "--- [USER QUESTION] ---".length).trim() : "";
+  return `[Earlier attachments not re-sent to save space: ${names.join(", ") || "documents"}. Re-attach them to ask about their details again.]\n\n${question}`;
+}
+
+/** Drops old document text and images (oldest first) so the request stays within size limits. */
+function fitOutboundToBudget(messages) {
+  const out = messages.map(m => ({ ...m }));
+  let rank = 0;
+  for (let i = out.length - 1; i >= 0; i--) {
+    if (out[i].role !== "user") continue;
+    rank++;
+    if (rank > HISTORY_DOC_TURNS && typeof out[i].content === "string") out[i].content = stripAttachmentBlocks(out[i].content);
+  }
+  const size = () => JSON.stringify(out).length;
+  // Still too big: strip oldest images, then oldest documents — never the newest user message
+  for (let i = 0; i < out.length - 1 && size() > MAX_REQUEST_CHARS; i++) {
+    const m = out[i];
+    if (m.role === "user" && Array.isArray(m.content)) {
+      const imgs = m.content.filter(p => p.type === "image_url").length;
+      const txt = m.content.filter(p => p.type === "text").map(p => p.text).join("\n");
+      m.content = `${txt}\n[${imgs} earlier image(s) not re-sent to save bandwidth]`;
+    }
+  }
+  for (let i = 0; i < out.length - 1 && size() > MAX_REQUEST_CHARS; i++) {
+    if (out[i].role === "user" && typeof out[i].content === "string") out[i].content = stripAttachmentBlocks(out[i].content);
+  }
+  return out;
+}
+
 async function sendMessage(opts = {}) {
   // Regenerate mode re-runs the last user turn (the previous assistant reply was already removed)
   const regenerate = Boolean(opts && opts.regenerate === true);
   const text = regenerate ? "" : DOM.chatInput.value.trim();
   const hasAttachments = !regenerate && state.attachments.length > 0;
   if ((!regenerate && !text && !hasAttachments) || state.isGenerating) return;
+  if (!regenerate && state.attachments.some(a => a.isProcessing)) {
+    showToast("Still reading your attachments — Send will be ready in a moment.", "info", { dedupeKey: "attachments-processing" });
+    return;
+  }
 
   const currentChat = state.chats[state.currentChatId];
   if (!currentChat) return;
@@ -4341,7 +4414,14 @@ async function sendMessage(opts = {}) {
     const supportsVision = activeModelObj ? !!activeModelObj.supportsVision : (state.activeModel.includes("gemini") || state.activeModel.includes("vision"));
 
     if (!supportsVision) {
-      const visionModel = (state.models || []).find(m => m.supportsVision && getModelAvailability(m) === "ready" || m.supportsVision && getModelAvailability(m) === "local");
+      // Prefer the most dependable free vision model (Google often rate-limits the bigger Flash models)
+      const VISION_PREFERENCE = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"];
+      const usableVision = (state.models || []).filter(m => m.supportsVision && ["ready", "local"].includes(getModelAvailability(m)));
+      usableVision.sort((a, b) => {
+        const ia = VISION_PREFERENCE.indexOf(a.id), ib = VISION_PREFERENCE.indexOf(b.id);
+        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      });
+      const visionModel = usableVision[0];
       if (!visionModel) {
         showToast("The active model is text-only and no image-capable model is enabled on this site yet (image models need Gemini, or Ollama when run locally). Please remove the image.", "warning", { duration: 9000 });
         return;
@@ -4467,10 +4547,22 @@ async function sendMessage(opts = {}) {
     }
 
     // Build outbound messages with temporary multimodal vision parts if image attachments are present
-    const outboundMessages = await Promise.all(
-      currentChat.messages.slice(0, -1).map(async (m) => {
+    // How recent each user turn is (1 = the message being sent now)
+    const historyForRequest = currentChat.messages.slice(0, -1);
+    const userTurnRank = new Array(historyForRequest.length).fill(0);
+    for (let i = historyForRequest.length - 1, rank = 0; i >= 0; i--) {
+      if (historyForRequest[i].role === "user") userTurnRank[i] = ++rank;
+    }
+
+    const rawOutbound = await Promise.all(
+      historyForRequest.map(async (m, msgIndex) => {
         if (m.role === "user" && Array.isArray(m.attachments)) {
           const photos = m.attachments.filter(a => a.type === "image");
+          if (photos.length > 0 && userTurnRank[msgIndex] > HISTORY_IMAGE_TURNS) {
+            // Older photos are not re-sent every turn (bandwidth + request-size limits)
+            const textContent = typeof m.content === "string" ? m.content : (m.displayContent || "");
+            return { role: m.role, content: `${textContent}\n[${photos.length} earlier image(s) were shared here but are not re-sent to save bandwidth]` };
+          }
           if (photos.length > 0) {
             const imageParts = [];
             for (const p of photos) {
@@ -4542,6 +4634,34 @@ async function sendMessage(opts = {}) {
         return { role: m.role, content: m.content };
       })
     );
+    const outboundMessages = fitOutboundToBudget(rawOutbound);
+
+    // The newest message alone may still be too large (many big photos): re-compress its images once
+    if (JSON.stringify(outboundMessages).length > MAX_REQUEST_CHARS) {
+      const last = outboundMessages[outboundMessages.length - 1];
+      if (last && Array.isArray(last.content)) {
+        const imageParts = last.content.filter(p => p.type === "image_url");
+        // Re-compress all images toward an equal share of the budget; detailed photos can overshoot the
+        // target, so tighten and retry (max 3 passes) until the whole request fits.
+        let shrink = 1;
+        for (let pass = 0; pass < 3 && JSON.stringify(outboundMessages).length > MAX_REQUEST_CHARS; pass++) {
+          const textChars = JSON.stringify(outboundMessages).length - imageParts.reduce((a, p) => a + p.image_url.url.length, 0);
+          const perImageBytes = Math.max(30 * 1024, Math.floor(((MAX_REQUEST_CHARS * 0.9 - textChars) / Math.max(1, imageParts.length)) * 0.74 * shrink));
+          for (const part of imageParts) {
+            try {
+              const smaller = await normalizeImageForAI(part.image_url.url, { maxDimension: perImageBytes < 150 * 1024 ? 1024 : 1280, maxPayloadBytes: perImageBytes, quality: 0.75 });
+              if (smaller && smaller.blob && smaller.blob.size * 1.37 < part.image_url.url.length) part.image_url.url = await blobToDataUrl(smaller.blob);
+            } catch (recompressErr) {
+              console.warn("Image re-compression failed:", recompressErr);
+            }
+          }
+          shrink *= 0.6;
+        }
+      }
+      if (JSON.stringify(outboundMessages).length > MAX_REQUEST_CHARS) {
+        throw new Error("This message is too large to send (too many or very large images/documents). Please send fewer attachments at a time.");
+      }
+    }
 
     const res = await apiFetch("/api/chat", {
       method: "POST",

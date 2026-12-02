@@ -5478,6 +5478,49 @@ async function runTests() {
         assert(appSrc15.includes("dropdown-hidden-note") && appSrc15.includes('"🔒 Not enabled on this site"'), "Audit 23.15: Models unavailable on this deployment are hidden from the quick picker and labelled honestly");
       }
 
+      // 23.16 Composer attachments stay compact; server-key badge survives model switches
+      {
+        const css16 = fs.readFileSync(path.join(__dirname, "public/style.css"), "utf8");
+        const js16 = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8");
+        assert(js16.includes('thumb.className = "chip-thumbnail"') && /\.attachment-chip \.chip-thumbnail\s*\{[^}]*width:\s*40px[^}]*height:\s*40px/.test(css16), "Audit 23.16: Composer image thumbnails are styled (40x40) with the class name the JS actually uses");
+        assert(/\.attachments-tray\s*\{[^}]*max-height:\s*132px/.test(css16) && /\.attachment-chip\s*\{[^}]*height:\s*52px/.test(css16), "Audit 23.16: Attachment tray capped (~2 rows) and chips have a fixed compact height");
+        assert(/\.attachment-chip \.chip-info\s*\{/.test(css16) && /\.attachment-chip \.chip-actions\s*\{/.test(css16), "Audit 23.16: chip-info / chip-actions (used by the JS) are styled");
+        const badgeDom = new JSDOM(`<div id="b"><span class="status-dot"></span><span class="status-text"></span></div>`, { runScripts: "outside-only" });
+        const w = badgeDom.window;
+        const fnSrc = js16.slice(js16.indexOf("function updateApiKeyBadge"), js16.indexOf("\n}\n", js16.indexOf("function updateApiKeyBadge")) + 2);
+        w.eval(`var state = { apiKey: "", hasServerKey: true, activeModel: "qwen/qwen3.8-27b" }; var DOM = { apiKeyStatusBadge: document.getElementById("b") }; ${fnSrc}`);
+        w.eval("updateApiKeyBadge();");
+        const afterSwitch = w.document.querySelector(".status-text").textContent;
+        w.eval("updateApiKeyBadge(false);");
+        const afterSave = w.document.querySelector(".status-text").textContent;
+        assert(afterSwitch === "Server Key Connected" && afterSave === "Server Key Connected", "Audit 23.16: Badge keeps 'Server Key Connected' after model switch / settings save (was 'No Free Key Set')");
+      }
+
+      // 23.17 Attachment pipeline: request budget, history trimming, processing guard, binary rejection
+      {
+        const js17 = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8");
+        const grab = (name) => js17.slice(js17.indexOf(`function ${name}`), js17.indexOf("\n}\n", js17.indexOf(`function ${name}`)) + 2);
+        const consts = js17.slice(js17.indexOf("const HISTORY_IMAGE_TURNS"), js17.indexOf("function stripAttachmentBlocks"));
+        const lib = new Function(`${consts}\n${grab("stripAttachmentBlocks")}\n${grab("fitOutboundToBudget")}\nreturn { stripAttachmentBlocks, fitOutboundToBudget, MAX_REQUEST_CHARS };`)();
+        const docMsg = (q) => ({ role: "user", content: `--- [ATTACHED DOCUMENTS] ---\n\n[Document: big.txt]\n${"x".repeat(50000)}\n\n--- [USER QUESTION] ---\n${q}` });
+        const hist = [docMsg("q1"), { role: "assistant", content: "a1" }, docMsg("q2"), { role: "assistant", content: "a2" }, docMsg("q3"), { role: "assistant", content: "a3" }, docMsg("q4")];
+        const fitted = lib.fitOutboundToBudget(hist);
+        assert(fitted[0].content.startsWith("[Earlier attachments not re-sent") && fitted[0].content.includes("big.txt") && fitted[0].content.endsWith("q1"), "Audit 23.17: Document text older than 3 user turns is replaced by a short note (question kept)");
+        assert(fitted[2].content.length > 50000 && fitted[6].content.length > 50000, "Audit 23.17: Recent document text is still sent for follow-up questions");
+        const img = (kb) => ({ type: "image_url", image_url: { url: "data:image/jpeg;base64," + "A".repeat(kb * 1024) } });
+        const heavy = [];
+        for (let t = 0; t < 6; t++) { heavy.push({ role: "user", content: [{ type: "text", text: "turn" + t }, img(400), img(400)] }); heavy.push({ role: "assistant", content: "ok" }); }
+        heavy.push({ role: "user", content: [{ type: "text", text: "latest" }, img(300)] });
+        const fittedHeavy = lib.fitOutboundToBudget(heavy);
+        assert(JSON.stringify(fittedHeavy).length <= lib.MAX_REQUEST_CHARS, "Audit 23.17: Image-heavy history trimmed under the request budget (server limit 2 MB)");
+        assert(Array.isArray(fittedHeavy.at(-1).content) && fittedHeavy.at(-1).content.some(p => p.type === "image_url"), "Audit 23.17: The newest message's images are never dropped by history trimming");
+        assert(js17.includes("userTurnRank[msgIndex] > HISTORY_IMAGE_TURNS"), "Audit 23.17: Photos older than 2 user turns are not re-read or re-sent");
+        assert(js17.includes('if (!regenerate && state.attachments.some(a => a.isProcessing))') && js17.includes("meta: \"Reading…\""), "Audit 23.17: Documents show a 'Reading…' chip and Send/Enter waits for them (no attachment lands on the wrong message)");
+        assert(js17.includes("This looks like a binary file") && js17.includes("CHAT_IMAGE_MAX_BYTES = 600 * 1024"), "Audit 23.17: Binary files rejected; photos stored at <=600 KB for chat");
+        const css17 = fs.readFileSync(path.join(__dirname, "public/style.css"), "utf8");
+        assert(/\.msg-attachments-container img\.msg-attached-img\s*\{[^}]*max-width:\s*min\(100%, 220px\)/.test(css17) && /\.msg-attachments-container\s*\{\s*align-items:\s*flex-start/.test(css17), "Audit 23.17: Sent images capped at 220x160 and not stretched by flexbox");
+      }
+
       // 23.11 UI honesty & features (static guards)
       const html = fs.readFileSync(path.join(__dirname, "public/index.html"), "utf8");
       const js = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8");

@@ -4330,3 +4330,148 @@ body.modal-open {
   color: var(--text-muted);
   border-top: 1px dashed var(--border-color, rgba(127, 127, 127, 0.3));
 }
+
+
+/* ==========================================================
+   Composer attachment chips (fix: JS uses .chip-thumbnail / .chip-info / .chip-actions,
+   which previously had no styles, so photos rendered near full size in the composer)
+   ========================================================== */
+.attachments-tray {
+  gap: 8px;
+  max-height: 132px;            /* ~2 rows, then scroll — the composer never swallows the screen */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-content: flex-start;
+}
+.attachment-chip {
+  height: 52px;
+  max-width: 240px;
+  min-width: 0;
+  padding: 6px 6px 6px 6px;
+  gap: 8px;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+}
+.attachment-chip .chip-thumbnail {
+  width: 40px;
+  height: 40px;
+  max-width: 40px;
+  max-height: 40px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  display: block;
+  background: var(--bg-input, rgba(127, 127, 127, 0.12));
+}
+.attachment-chip .chip-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+  background: var(--bg-input, rgba(127, 127, 127, 0.12));
+}
+.attachment-chip .chip-info {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  line-height: 1.25;
+}
+.attachment-chip .chip-name {
+  display: block;
+  max-width: 150px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.78rem;
+}
+.attachment-chip .chip-meta {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.68rem;
+}
+.attachment-chip .chip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.attachment-chip .chip-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  background: none;
+  border-radius: 6px;
+  color: var(--text-faint);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+.attachment-chip .chip-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.attachment-chip .chip-save-btn:hover {
+  color: var(--accent-primary, #6366f1);
+  background: rgba(99, 102, 241, 0.12);
+}
+.attachment-chip .chip-remove-btn:hover {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.15);
+}
+
+@media (max-width: 768px) {
+  .attachments-tray {
+    flex-wrap: nowrap;          /* one swipeable row on phones */
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-height: none;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+  }
+  .attachment-chip {
+    max-width: 210px;
+    scroll-snap-align: start;
+  }
+  .attachment-chip .chip-name {
+    max-width: 110px;
+  }
+  .attachment-chip .chip-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .attachment-chip {
+    height: 56px;
+  }
+}
+
+/* Sent-message image previews: the generic ".msg-attachments-container img { max-width:100% }" rule is
+   more specific than ".msg-attached-img", so wide images stretched across the whole bubble. */
+.msg-attachments-container img.msg-attached-img {
+  max-width: min(100%, 220px) !important;
+  max-height: 160px !important;
+  width: auto !important;
+  height: auto !important;
+}
+@media (max-width: 480px) {
+  .msg-attachments-container img.msg-attached-img {
+    max-width: min(100%, 160px) !important;
+    max-height: 120px !important;
+  }
+}
+
+/* Don't stretch small or wide images to the tallest thumbnail in the row */
+.msg-attachments-container {
+  align-items: flex-start;
+}
