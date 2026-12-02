@@ -106,7 +106,7 @@ export const FREE_MODELS_BY_PROVIDER = {
       icon: "✨",
       context: "4K",
       supportsVision: false,
-      description: "Multilingual instruction model with Arabic & English fluency. Available on Groq's developer free tier where eligible.",
+      description: "Small 7B bilingual model with fluent Arabic & English for short, simple replies. Weak at math and multi-step reasoning, and has only a 4K context (long chats are trimmed). Available on Groq's developer free tier where eligible.",
       infoUrl: "https://console.groq.com/keys"
     }
   ],
