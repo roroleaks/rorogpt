@@ -1,5 +1,5 @@
 // Issues the signed, IP-bound HttpOnly session cookie the RoroGPT web app needs for server-funded chat.
-import { handleCors, enforceRateLimit, issueSessionCookie, getDailyLimits } from "./_security.js";
+import { handleCors, enforceRateLimit, issueSessionCookie, getDailyLimits, getClientIp, networkPrefix } from "./_security.js";
 
 export default async function handler(req, res) {
   if (!handleCors(req, res, "POST, OPTIONS")) return;
@@ -9,5 +9,5 @@ export default async function handler(req, res) {
   if (!enforceRateLimit(req, res, "session")) return;
   res.setHeader("Cache-Control", "no-store");
   issueSessionCookie(req, res);
-  return res.status(200).json({ success: true, dailyLimits: getDailyLimits() });
+  return res.status(200).json({ success: true, dailyLimits: getDailyLimits(), network: networkPrefix(getClientIp(req)) });
 }

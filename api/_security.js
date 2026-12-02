@@ -264,7 +264,8 @@ export function checkAuth(req, res) {
   if (isSameOrigin || isAppDomain) {
     res.status(401).json({
       error: "Your session expired. Please retry — the app renews it automatically.",
-      code: "session_required"
+      code: "session_required",
+      network: networkPrefix(getClientIp(req))
     });
     return false;
   }
