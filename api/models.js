@@ -284,6 +284,70 @@ export function getModelById(modelId) {
   return null;
 }
 
+// ==========================================================
+// LOCAL OLLAMA DISCOVERY (only when the server runs next to Ollama, never on hosted deployments)
+// ==========================================================
+const ollamaCapsCache = new Map();
+
+export function ollamaBaseUrl() {
+  return (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
+}
+
+async function fetchWithTimeout(url, opts = {}, ms = 1500) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...opts, signal: ctrl.signal });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** Returns Ollama's declared capabilities for a model (e.g. ["completion","vision"]), cached. */
+export async function getOllamaCapabilities(name) {
+  if (ollamaCapsCache.has(name)) return ollamaCapsCache.get(name);
+  try {
+    const r = await fetchWithTimeout(`${ollamaBaseUrl()}/api/show`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: name })
+    });
+    if (!r.ok) return null;
+    const data = await r.json();
+    const caps = Array.isArray(data.capabilities) ? data.capabilities : null;
+    if (caps) ollamaCapsCache.set(name, caps);
+    return caps;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lists chat-capable models installed in the local Ollama.
+ * Returns { reachable, models: [{ name, vision }] }.
+ */
+export async function discoverOllamaModels() {
+  if (process.env.VERCEL) return { reachable: false, models: [] };
+  if (process.env.OLLAMA_DISCOVERY === "false") return { reachable: false, models: [], disabled: true };
+  try {
+    const r = await fetchWithTimeout(`${ollamaBaseUrl()}/api/tags`);
+    if (!r.ok) return { reachable: false, models: [] };
+    const data = await r.json();
+    const names = (data.models || []).map(m => m.name || m.model).filter(Boolean);
+    const models = [];
+    await Promise.all(names.map(async (name) => {
+      const caps = await getOllamaCapabilities(name);
+      // Skip embedding-only models (e.g. nomic-embed-text) — they cannot chat
+      if (caps && !caps.includes("completion")) return;
+      models.push({ name, vision: caps ? caps.includes("vision") : /(vision|llava|vl\b|moondream|bakllava)/i.test(name) });
+    }));
+    models.sort((a, b) => a.name.localeCompare(b.name));
+    return { reachable: true, models };
+  } catch {
+    return { reachable: false, models: [] };
+  }
+}
+
 export function getDefaultModel() {
   const envDefault = (process.env.DEFAULT_MODEL || "").trim();
   if (envDefault) {
@@ -311,10 +375,35 @@ export default async function handler(req, res) {
     cerebras: Boolean((process.env.CEREBRAS_API_KEY || "").trim())
   };
   const isHosted = Boolean(process.env.VERCEL);
+  const ollama = isHosted ? { reachable: false, models: [] } : await discoverOllamaModels();
+  const installed = new Set(ollama.models.map(m => m.name.replace(/:latest$/, "")));
   const availabilityFor = (m) => {
-    if (m.provider === "ollama") return isHosted ? "local-only" : "local";
+    if (m.provider === "ollama") {
+      if (isHosted) return "local-only";
+      if (ollama.disabled) return "local";
+      if (!ollama.reachable) return "ollama-offline";
+      return installed.has(m.id.replace(/^ollama\//, "").replace(/:latest$/, "")) ? "ready" : "not-installed";
+    }
     return serverKeys[m.provider] ? "ready" : "needs-key";
   };
+  // Installed local models not in the curated list are offered too (they run 100% on this computer)
+  const discovered = ollama.models
+    .map(m => ({ ...m, id: `ollama/${m.name.replace(/:latest$/, "")}` }))
+    .filter(m => !ALL_MODELS.some(c => c.id === m.id))
+    .map(m => ({
+      id: m.id,
+      name: `${m.name.replace(/:latest$/, "")} (Local Ollama)`,
+      provider: "ollama",
+      speed: "💻 Local Hardware",
+      badge: m.vision ? "Local Vision" : "Installed",
+      color: m.vision ? "#10b981" : "#64748b",
+      icon: m.vision ? "👁️" : "💻",
+      context: "Local",
+      supportsVision: m.vision,
+      description: `Installed in your local Ollama. Runs 100% on this computer with zero API keys.`,
+      infoUrl: "https://ollama.com",
+      discovered: true
+    }));
 
   return res.status(200).json({
     success: true,
@@ -366,8 +455,11 @@ export default async function handler(req, res) {
       groq: { serverKey: serverKeys.groq },
       gemini: { serverKey: serverKeys.gemini },
       cerebras: { serverKey: serverKeys.cerebras },
-      ollama: { reachableFromServer: !isHosted }
+      ollama: { reachableFromServer: !isHosted && ollama.reachable, installed: ollama.models.map(m => m.name) }
     },
-    models: ALL_MODELS.map(m => ({ ...m, availability: availabilityFor(m) }))
+    models: [
+      ...ALL_MODELS.map(m => ({ ...m, availability: availabilityFor(m) })),
+      ...discovered.map(m => ({ ...m, availability: "ready" }))
+    ]
   });
 }

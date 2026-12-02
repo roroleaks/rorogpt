@@ -1,9 +1,10 @@
-import { handleCors, checkAuth, enforceRateLimit } from "./_security.js";
+import { handleCors, checkAuth, enforceRateLimit, enforceDailyBudget, chargeDailyTokens } from "./_security.js";
 import {
   SUPPORTED_PROVIDERS,
   PROVIDER_CONFIGS,
   getModelById,
-  getDefaultModel
+  getDefaultModel,
+  getOllamaCapabilities
 } from "./models.js";
 
 const GROQ_FALLBACK_MODEL = process.env.GROQ_FALLBACK_MODEL || "qwen/qwen3.8-27b";
@@ -257,7 +258,7 @@ export default async function handler(req, res) {
       // the operator's provider quota.
       if (!isValidFormat) {
         return res.status(400).json({
-          error: `The API key in Settings does not look like a valid ${providerConfig.name} key (expected it to start with '${expectedPrefix}'). Fix or clear it in Settings ⚙️.`,
+          error: `The supplied API key does not look like a valid ${providerConfig.name} key (expected it to start with '${expectedPrefix}').`,
           provider: resolvedProvider
         });
       }
@@ -273,7 +274,7 @@ export default async function handler(req, res) {
 
     if (!finalApiKey) {
       return res.status(401).json({
-        error: `No API key found for ${providerConfig.name}. Please configure ${providerConfig.envKeyName} in .env on the server (${providerConfig.keyUrl}) or provide your free API key in Settings.`,
+        error: `${providerConfig.name} models are not enabled on this site yet: the server has no ${providerConfig.envKeyName} configured (free key: ${providerConfig.keyUrl}). Please choose a Groq model.`,
         keyUrl: providerConfig.keyUrl,
         provider: resolvedProvider
       });
@@ -299,7 +300,12 @@ export default async function handler(req, res) {
     upstreamHeaders["Authorization"] = `Bearer ${finalApiKey}`;
   }
 
-  const isVisionModel = Boolean(modelEntry.supportsVision);
+  let isVisionModel = Boolean(modelEntry.supportsVision);
+  if (resolvedProvider === "ollama" && !process.env.VERCEL && !chatFetchAdapter && process.env.OLLAMA_DISCOVERY !== "false") {
+    // Ask Ollama what the installed model can actually do instead of guessing from its name
+    const caps = await getOllamaCapabilities(targetModel);
+    if (Array.isArray(caps)) isVisionModel = caps.includes("vision");
+  }
 
   // 6. Format System Prompt and Active Skill Instructions
   let effectiveSystemPrompt = (systemPrompt || "").trim();
@@ -316,6 +322,14 @@ export default async function handler(req, res) {
   const maxTokens = contextTokens ? Math.min(3500, Math.floor(contextTokens / 2)) : 3500;
   const inputBudget = contextTokens ? contextTokens - maxTokens - 256 : null;
   const { messages: formattedMessages, dropped: droppedTurns } = fitMessagesToContext(formattedAll, inputBudget);
+
+  // Per-IP daily budget for requests paid from the shared server quota (not for the user's own key)
+  if (providerConfig.requiresKey && !usingClientKey) {
+    const estimatedInput = formattedMessages.reduce((a, m) => a + estimateTokens(m), 0);
+    if (!enforceDailyBudget(req, res, estimatedInput)) {
+      return;
+    }
+  }
 
   const safeTemperature = typeof temperature === "number" && Number.isFinite(temperature)
     ? Math.min(2, Math.max(0, temperature))
@@ -544,6 +558,7 @@ export default async function handler(req, res) {
     }
 
     let truncatedByLength = false;
+    let streamedChars = 0;
     // Parses one upstream SSE data payload and forwards content/reasoning/errors to the client.
     const forward = (rawData) => {
       if (rawData === "[DONE]") return;
@@ -564,6 +579,7 @@ export default async function handler(req, res) {
       const content = delta.content || "";
       const reasoning = delta.reasoning || delta.reasoning_content || "";
       if (content || reasoning) {
+        streamedChars += content.length + reasoning.length;
         res.write(`data: ${JSON.stringify({
           content,
           reasoning,
@@ -598,6 +614,8 @@ export default async function handler(req, res) {
     if (truncatedByLength) {
       res.write(`data: ${JSON.stringify({ notice: `The reply reached the ${maxTokens}-token output limit and was cut off. Ask the model to "continue" for the rest.` })}\n\n`);
     }
+
+    if (!usingClientKey) chargeDailyTokens(req, Math.ceil(streamedChars / 3.5));
 
     res.write("data: [DONE]\n\n");
     return res.end();

@@ -248,8 +248,24 @@ export function checkAuth(req, res) {
     looksLikeProviderKey(req.body && typeof req.body === "object" ? req.body.apiKey : "") ||
     looksLikeProviderKey(req.headers["x-provider-key"]);
 
-  if (isSameOrigin || isAppDomain || hasClientKey) {
+  if (hasClientKey) {
     return true;
+  }
+
+  // Server-funded requests from the public web app need BOTH a browser origin we trust AND a valid
+  // signed session bound to the caller's IP. The Origin header alone can be forged by any script,
+  // so it is no longer sufficient on its own.
+  if ((isSameOrigin || isAppDomain) && verifySession(req)) {
+    req.serverFunded = true;
+    return true;
+  }
+
+  if (isSameOrigin || isAppDomain) {
+    res.status(401).json({
+      error: "Your session expired. Please retry — the app renews it automatically.",
+      code: "session_required"
+    });
+    return false;
   }
 
   // Reject anonymous third-party programmatic consumption of server keys
@@ -257,6 +273,145 @@ export function checkAuth(req, res) {
     error: "Unauthorized: APP_API_TOKEN must be configured in production to secure public API endpoints."
   });
   return false;
+}
+
+/**
+ * ==========================================================
+ * 3b. SIGNED, IP-BOUND BROWSER SESSIONS
+ * ==========================================================
+ * Issued by /api/session to the web app; HttpOnly cookie, HMAC-SHA256 signed, expires in 12h, and
+ * bound to a hash of the client IP so a harvested cookie cannot be replayed from other machines.
+ */
+export const SESSION_COOKIE = "roro_session";
+export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+function getSessionSecret() {
+  const explicit = (process.env.APP_SESSION_SECRET || "").trim();
+  if (explicit) return explicit;
+  // Derive a stable server-only secret from server credentials (never sent anywhere).
+  const material = [process.env.GROQ_API_KEY, process.env.GEMINI_API_KEY, process.env.CEREBRAS_API_KEY, process.env.APP_API_TOKEN]
+    .filter(Boolean).join("|");
+  return crypto.createHash("sha256").update("rorogpt-session-v1|" + (material || "dev-only-secret")).digest("hex");
+}
+
+function b64url(buf) {
+  return Buffer.from(buf).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+function ipTag(ip) {
+  return crypto.createHmac("sha256", getSessionSecret()).update("ip|" + (ip || "")).digest("hex").slice(0, 16);
+}
+
+export function createSessionToken(ip, now = Date.now()) {
+  const payload = b64url(JSON.stringify({ v: 1, exp: now + SESSION_TTL_MS, ip: ipTag(ip), n: crypto.randomBytes(8).toString("hex") }));
+  const sig = b64url(crypto.createHmac("sha256", getSessionSecret()).update(payload).digest());
+  return `${payload}.${sig}`;
+}
+
+function readCookie(req, name) {
+  const raw = req.headers?.cookie || "";
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) return decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return "";
+}
+
+export function verifySessionToken(token, ip, now = Date.now()) {
+  if (!token || typeof token !== "string" || token.length > 512) return false;
+  const [payload, sig] = token.split(".");
+  if (!payload || !sig) return false;
+  const expected = b64url(crypto.createHmac("sha256", getSessionSecret()).update(payload).digest());
+  const a = Buffer.from(sig), b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  let data;
+  try {
+    data = JSON.parse(Buffer.from(payload.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"));
+  } catch {
+    return false;
+  }
+  if (!data || data.v !== 1 || typeof data.exp !== "number" || data.exp < now) return false;
+  return data.ip === ipTag(ip);
+}
+
+export function verifySession(req) {
+  return verifySessionToken(readCookie(req, SESSION_COOKIE), getClientIp(req));
+}
+
+export function issueSessionCookie(req, res) {
+  const token = createSessionToken(getClientIp(req));
+  const proto = (req.headers["x-forwarded-proto"] || "").toString();
+  const secure = proto === "https" || process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader("Set-Cookie", `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
+  return token;
+}
+
+/**
+ * ==========================================================
+ * 3c. PER-IP DAILY BUDGETS FOR SERVER-FUNDED USAGE
+ * ==========================================================
+ * Provider free tiers have per-ORGANIZATION daily quotas shared by every visitor. These budgets stop a
+ * single IP from exhausting them. Requests that use the visitor's own key are not counted.
+ * (In-memory per serverless instance; a shared store would make them global.)
+ */
+const dailyUsage = new Map();
+
+function dayKey(now = Date.now()) {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+function getDailyEntry(ip) {
+  const key = `${dayKey()}|${ip}`;
+  let entry = dailyUsage.get(key);
+  if (!entry) {
+    if (dailyUsage.size >= 20000) {
+      // Drop stale days first, then oldest entries
+      const today = dayKey();
+      for (const k of dailyUsage.keys()) { if (!k.startsWith(today)) dailyUsage.delete(k); }
+      while (dailyUsage.size >= 20000) dailyUsage.delete(dailyUsage.keys().next().value);
+    }
+    entry = { requests: 0, tokens: 0 };
+    dailyUsage.set(key, entry);
+  }
+  return entry;
+}
+
+export function getDailyLimits() {
+  return {
+    requests: parseInt(process.env.DAILY_REQUESTS_PER_IP || "200", 10),
+    tokens: parseInt(process.env.DAILY_TOKENS_PER_IP || "60000", 10)
+  };
+}
+
+/** Pre-flight check + charge of one request and its estimated input tokens. */
+export function enforceDailyBudget(req, res, estimatedTokens = 0) {
+  if (!req.serverFunded) return true;
+  const limits = getDailyLimits();
+  const entry = getDailyEntry(getClientIp(req));
+  if (entry.requests + 1 > limits.requests || entry.tokens + estimatedTokens > limits.tokens) {
+    const now = new Date();
+    const reset = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    res.setHeader("Retry-After", Math.ceil((reset - now.getTime()) / 1000));
+    res.status(429).json({
+      error: `Daily free allowance on this public site reached for your connection (${limits.requests} messages / ~${limits.tokens.toLocaleString("en-US")} tokens per day, shared server quota). It resets at 00:00 UTC. You can also run RoroGPT on your own computer with your own free keys or local Ollama models.`,
+      code: "daily_budget_exhausted"
+    });
+    return false;
+  }
+  entry.requests += 1;
+  entry.tokens += estimatedTokens;
+  return true;
+}
+
+/** Post-flight: add output tokens actually streamed. */
+export function chargeDailyTokens(req, tokens) {
+  if (!req.serverFunded || !tokens) return;
+  getDailyEntry(getClientIp(req)).tokens += tokens;
+}
+
+export function resetDailyBudgets() {
+  dailyUsage.clear();
 }
 
 /**
@@ -311,6 +466,9 @@ export class BoundedRateLimiter {
 export const rateLimiter = new BoundedRateLimiter(5000);
 
 export function getClientIp(req) {
+  // On Vercel this header is set by the platform from the real TCP peer and cannot be spoofed by clients.
+  const vercelIp = req.headers?.["x-vercel-forwarded-for"];
+  if (process.env.VERCEL && typeof vercelIp === "string" && vercelIp.trim()) return vercelIp.split(",")[0].trim();
   const xForwardedFor = req.headers["x-forwarded-for"];
   if (xForwardedFor) {
     const ips = xForwardedFor.split(",");
@@ -331,6 +489,8 @@ export function enforceRateLimit(req, res, actionType = "chat") {
     ? parseInt(process.env.RATE_LIMIT_MAX_CHAT || "30", 10)
     : actionType === "embeddings"
     ? parseInt(process.env.RATE_LIMIT_MAX_EMBED || "60", 10)
+    : actionType === "session"
+    ? parseInt(process.env.RATE_LIMIT_MAX_SESSION || "20", 10)
     : parseInt(process.env.RATE_LIMIT_MAX_FETCH || "20", 10);
 
   const result = rateLimiter.check(key, windowMs, maxRequests);

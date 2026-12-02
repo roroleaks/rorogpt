@@ -10,6 +10,7 @@ import chatHandler from "./api/chat.js";
 import modelsHandler from "./api/models.js";
 import embeddingsHandler from "./api/embeddings.js";
 import fetchUrlHandler from "./api/fetch-url.js";
+import sessionHandler from "./api/session.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -151,6 +152,10 @@ export async function requestHandler(req, res) {
 
   if (pathname === "/api/fetch-url") {
     return fetchUrlHandler(req, res);
+  }
+
+  if (pathname === "/api/session") {
+    return sessionHandler(req, res);
   }
 
   // Static files

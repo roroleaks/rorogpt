@@ -839,6 +839,37 @@ function setTheme(theme) {
 // ==========================================================
 // MODELS & EMBEDDINGS MANAGEMENT
 // ==========================================================
+// ----------------------------------------------------------
+// Signed browser session (protects the shared server quota on the public site)
+// ----------------------------------------------------------
+let sessionPromise = null;
+function ensureSession(force = false) {
+  if (sessionPromise && !force) return sessionPromise;
+  sessionPromise = fetch("/api/session", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: "{}"
+  }).then(r => r && r.ok).catch(() => false);
+  return sessionPromise;
+}
+
+// fetch() for server-funded endpoints: ensures a session and renews it once if it expired
+async function apiFetch(url, opts = {}) {
+  await ensureSession();
+  const options = { ...opts, credentials: "same-origin" };
+  let res = await fetch(url, options);
+  if (res && res.status === 401) {
+    let code = null;
+    try { code = (await res.clone().json())?.code; } catch {}
+    if (code === "session_required") {
+      await ensureSession(true);
+      res = await fetch(url, options);
+    }
+  }
+  return res;
+}
+
 async function fetchModels() {
   try {
     const res = await fetch("/api/models");
@@ -1012,9 +1043,13 @@ function selectModel(modelId, provider) {
 
   const avail = getModelAvailability(modelObj);
   if (avail === "needs-key") {
-    showToast(`${modelObj.name || modelId} needs your own free ${resolvedProvider} API key on this deployment. Add it in Settings ⚙️.`, "warning");
+    showToast(`${modelObj.name || modelId} is not enabled on this site yet (the server has no ${resolvedProvider === "gemini" ? "Gemini" : resolvedProvider === "cerebras" ? "Cerebras" : resolvedProvider} key). Please choose a Groq model.`, "warning");
   } else if (avail === "local-only") {
     showToast(`${modelObj.name || modelId} runs on Ollama on your own computer. It only works when you run RoroGPT locally (npm start); the hosted site cannot reach your PC.`, "warning");
+  } else if (avail === "not-installed") {
+    showToast(`${modelObj.name || modelId} is not installed in your Ollama. Run: ollama pull ${modelId.replace(/^ollama\//, "")}`, "warning", { duration: 9000 });
+  } else if (avail === "ollama-offline") {
+    showToast("Ollama is not running on this computer. Start it (ollama serve) and reload.", "warning");
   }
   return true;
 }
@@ -1038,8 +1073,10 @@ function getModelAvailability(m) {
 }
 
 function availabilityLabel(a, m) {
-  if (a === "needs-key") return `🔑 Needs your free ${m?.provider === "gemini" ? "Gemini" : m?.provider === "cerebras" ? "Cerebras" : "provider"} key`;
+  if (a === "needs-key") return "🔒 Not enabled on this site";
   if (a === "local-only") return "💻 Only when run locally";
+  if (a === "not-installed") return `⬇ Not installed (ollama pull ${String(m?.id || "").replace(/^ollama\//, "")})`;
+  if (a === "ollama-offline") return "💤 Ollama not running";
   return "";
 }
 
@@ -1144,12 +1181,16 @@ function renderModelsUI() {
   if (!DOM.dropdownModelsList) return;
   DOM.dropdownModelsList.replaceChildren();
 
+  // Quick picker: only models that can actually answer here (plus actionable local states).
+  // Models that cannot run on this deployment stay listed, labelled, in the full Models dialog.
+  const hiddenHere = state.models.filter(m => ["needs-key", "local-only"].includes(getModelAvailability(m)) && m.id !== state.activeModel);
   state.models.forEach(m => {
+    if (hiddenHere.includes(m)) return;
     const isSelected = m.id === state.activeModel;
     const isBest = m.id === DEFAULT_CHAT_MODEL;
 
     const availability = getModelAvailability(m);
-    const unavailable = availability === "needs-key" || availability === "local-only";
+    const unavailable = ["needs-key", "local-only", "not-installed", "ollama-offline"].includes(availability);
     const item = document.createElement("div");
     item.className = `model-option-item ${isSelected ? "selected" : ""} ${unavailable ? "unavailable" : ""}`;
     item.setAttribute("role", "option");
@@ -1203,6 +1244,14 @@ function renderModelsUI() {
     DOM.dropdownModelsList.appendChild(item);
   });
 
+  if (hiddenHere.length > 0) {
+    const note = document.createElement("div");
+    note.className = "dropdown-hidden-note";
+    const providers = [...new Set(hiddenHere.map(m => m.provider === "ollama" ? "local Ollama" : m.provider === "gemini" ? "Gemini" : m.provider === "cerebras" ? "Cerebras" : m.provider))];
+    note.textContent = `${hiddenHere.length} more model${hiddenHere.length > 1 ? "s" : ""} (${providers.join(", ")}) ${hiddenHere.length > 1 ? "are" : "is"} not available on this site — see Advanced Models.`;
+    DOM.dropdownModelsList.appendChild(note);
+  }
+
   // Full models grid in Modal
   if (!DOM.fullModelsGrid) return;
   DOM.fullModelsGrid.replaceChildren();
@@ -1212,7 +1261,7 @@ function renderModelsUI() {
     const isBest = m.id === DEFAULT_CHAT_MODEL;
 
     const cardAvailability = getModelAvailability(m);
-    const cardUnavailable = cardAvailability === "needs-key" || cardAvailability === "local-only";
+    const cardUnavailable = ["needs-key", "local-only", "not-installed", "ollama-offline"].includes(cardAvailability);
     const card = document.createElement("div");
     card.className = `model-card ${isSelected ? "active" : ""} ${cardUnavailable ? "unavailable" : ""}`;
     card.setAttribute("tabindex", "0");
@@ -1286,7 +1335,7 @@ function renderEmbeddingsUI() {
     const isBest = m.id === DEFAULT_EMBEDDING_MODEL;
 
     const cardAvailability = getModelAvailability(m);
-    const cardUnavailable = cardAvailability === "needs-key" || cardAvailability === "local-only";
+    const cardUnavailable = ["needs-key", "local-only", "not-installed", "ollama-offline"].includes(cardAvailability);
     const card = document.createElement("div");
     card.className = `model-card ${isSelected ? "active" : ""} ${cardUnavailable ? "unavailable" : ""}`;
     card.setAttribute("tabindex", "0");
@@ -2806,7 +2855,7 @@ async function fetchAndAttachWebLink() {
       fetchHeaders["x-app-token"] = state.appToken;
     }
 
-    const res = await fetch("/api/fetch-url", {
+    const res = await apiFetch("/api/fetch-url", {
       method: "POST",
       headers: fetchHeaders,
       body: JSON.stringify({ url, appToken: state.appToken })
@@ -4304,7 +4353,7 @@ async function sendMessage(opts = {}) {
     if (!supportsVision) {
       const visionModel = (state.models || []).find(m => m.supportsVision && getModelAvailability(m) === "ready" || m.supportsVision && getModelAvailability(m) === "local");
       if (!visionModel) {
-        showToast("The active model is text-only and no image-capable model is available on this deployment. Add a free Gemini key in Settings ⚙️ (or run Ollama locally), or remove the image.", "warning", { duration: 9000 });
+        showToast("The active model is text-only and no image-capable model is enabled on this site yet (image models need Gemini, or Ollama when run locally). Please remove the image.", "warning", { duration: 9000 });
         return;
       }
       const switchVision = confirm(
@@ -4504,7 +4553,7 @@ async function sendMessage(opts = {}) {
       })
     );
 
-    const res = await fetch("/api/chat", {
+    const res = await apiFetch("/api/chat", {
       method: "POST",
       headers: chatHeaders,
       body: JSON.stringify({
@@ -4652,15 +4701,9 @@ async function sendMessage(opts = {}) {
       showToast(err.message, "error");
       const lower = (err.message || "").toLowerCase();
       if (err.keyUrl || lower.includes("no api key found")) {
-        const provName = err.provider || "selected provider";
-        botMsg.content = `⚠️ **API Key Required:** ${err.message}\n\nPlease enter your free ${provName} key in **Settings ⚙️** (${err.keyUrl || "https://aistudio.google.com/apikey"}) or switch to an active free Groq model.`;
-        if (typeof openSettingsModal === "function") {
-          setTimeout(() => {
-            openSettingsModal();
-            const keyInput = document.getElementById("apiKeyInput");
-            if (keyInput) keyInput.focus();
-          }, 300);
-        }
+        botMsg.content = `⚠️ **Model not available:** ${err.message}`;
+        selectModel(DEFAULT_CHAT_MODEL);
+        showToast("Switched back to the default Groq model — please resend.", "info");
       } else if (lower.includes("app_api_token")) {
         // Instance access-token problem: the provider key is fine, so never wipe it.
         botMsg.content = `⚠️ **Access token required:** ${err.message}\n\nEnter this deployment's access token in **Settings ⚙️ → Instance Access Token**.`;

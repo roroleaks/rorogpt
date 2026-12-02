@@ -4322,3 +4322,11 @@ body.modal-open {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+
+.dropdown-hidden-note {
+  padding: 10px 16px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  border-top: 1px dashed var(--border-color, rgba(127, 127, 127, 0.3));
+}

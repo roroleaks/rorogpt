@@ -7,6 +7,9 @@ import { JSDOM } from "jsdom";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// Deterministic & offline: never probe a real local Ollama install during the default suite
+if (process.env.OLLAMA_DISCOVERY === undefined) process.env.OLLAMA_DISCOVERY = "false";
+
 async function runTests() {
   console.log("\n========================================================");
   console.log("   🧪 RoroGPT - AUTOMATED TEST SUITE (FREE & FAST)       ");
@@ -5334,6 +5337,100 @@ async function runTests() {
       assert(/"gemini-2\.0-flash": "gemini-3\.6-flash"/.test(appSrc12) && /"qwen3\.8-27b": "qwen-3\.8-27b"/.test(appSrc12), "Audit 23.12: Saved browser settings migrate retired IDs to official replacements");
       const html12 = fs.readFileSync(path.join(__dirname, "public/index.html"), "utf8");
       assert(!html12.includes("sha512-jB0PyjScPZ"), "Audit 23.12: Broken DOMPurify fallback integrity hash replaced");
+
+      // 23.13 Public-site quota protection: signed IP-bound sessions + per-IP daily budgets
+      {
+        const sec = await import("./api/_security.js");
+        const { default: sessionH } = await import("./api/session.js");
+        process.env.NODE_ENV = "production"; delete process.env.APP_API_TOKEN; delete process.env.ALLOWED_ORIGINS;
+        process.env.GROQ_API_KEY = "gsk_SERVER_KEY_should_never_leak_123";
+        sec.rateLimiter.clear(); sec.resetDailyBudgets();
+        const host = "rorogpt.example";
+        const baseHeaders = (ip, extra = {}) => ({ host, origin: `https://${host}`, "x-forwarded-for": ip, ...extra });
+        // forged Origin alone is no longer enough
+        const forged = mk({ model: "openai/gpt-oss-20b", messages: [{ role: "user", content: "hi" }] }, baseHeaders("203.0.113.7"));
+        assert(sec.checkAuth(forged.req, forged.res) === false && forged.res.getData()?.code === "session_required", "Audit 23.13: Same-origin request WITHOUT a session is rejected (forged Origin no longer drains quota)");
+        // issue a session
+        let setCookie = "";
+        const sreq = mk({}, baseHeaders("203.0.113.7"));
+        sreq.res.setHeader = (k, v) => { if (k.toLowerCase() === "set-cookie") setCookie = v; return sreq.res; };
+        await sessionH(sreq.req, sreq.res);
+        assert(sreq.res.getStatus() === 200 && /HttpOnly/.test(setCookie) && /SameSite=Strict/.test(setCookie) && /Secure/.test(setCookie), "Audit 23.13: /api/session issues an HttpOnly, Secure, SameSite=Strict cookie");
+        const cookie = setCookie.split(";")[0];
+        const ok = mk({ model: "openai/gpt-oss-20b", messages: [{ role: "user", content: "hi" }] }, baseHeaders("203.0.113.7", { cookie }));
+        assert(sec.checkAuth(ok.req, ok.res) === true && ok.req.serverFunded === true, "Audit 23.13: Valid session from the same IP is accepted as server-funded");
+        const replay = mk({}, baseHeaders("198.51.100.9", { cookie }));
+        assert(sec.checkAuth(replay.req, replay.res) === false, "Audit 23.13: Session cookie replayed from a different IP is rejected");
+        const tampered = cookie.replace(/.$/, c => (c === "A" ? "B" : "A"));
+        const bad = mk({}, baseHeaders("203.0.113.7", { cookie: tampered }));
+        assert(sec.checkAuth(bad.req, bad.res) === false, "Audit 23.13: Tampered session signature is rejected");
+        assert(sec.verifySessionToken(sec.createSessionToken("1.2.3.4", Date.now() - sec.SESSION_TTL_MS - 1000), "1.2.3.4") === false, "Audit 23.13: Expired session is rejected");
+        // user's own key bypasses session & budget
+        const own = mk({ apiKey: "gsk_userownkey1234567890" }, baseHeaders("203.0.113.7"));
+        assert(sec.checkAuth(own.req, own.res) === true && !own.req.serverFunded, "Audit 23.13: Requests with the user's own key need no session and are not charged to the shared budget");
+        // daily budget
+        process.env.DAILY_REQUESTS_PER_IP = "2"; process.env.DAILY_TOKENS_PER_IP = "1000000";
+        let upstreamCalls = 0;
+        setChatFetchAdapter(async () => { upstreamCalls++; return sse(["data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n"]); });
+        const codes = [];
+        for (let i = 0; i < 3; i++) {
+          const c = mk({ model: "openai/gpt-oss-20b", messages: [{ role: "user", content: "hi" }] }, baseHeaders("203.0.113.7", { cookie }));
+          await chatH(c.req, c.res); codes.push(c.res.getStatus());
+          if (i === 2) assert(c.res.getData()?.code === "daily_budget_exhausted" && /own free/.test(c.res.getData()?.error || ""), "Audit 23.13: Budget error explains the reset and the bring-your-own-key option");
+        }
+        assert(codes[0] === 200 && codes[1] === 200 && codes[2] === 429 && upstreamCalls === 2, "Audit 23.13: Third server-funded request in a day is refused (HTTP 429) before reaching the provider");
+        sec.resetDailyBudgets(); process.env.DAILY_REQUESTS_PER_IP = "1000"; process.env.DAILY_TOKENS_PER_IP = "50";
+        const big = mk({ model: "openai/gpt-oss-20b", messages: [{ role: "user", content: "z".repeat(2000) }] }, baseHeaders("203.0.113.8", { cookie: sec.SESSION_COOKIE + "=" + encodeURIComponent(sec.createSessionToken("203.0.113.8")) }));
+        await chatH(big.req, big.res);
+        assert(big.res.getStatus() === 429, "Audit 23.13: Estimated daily token budget enforced per IP");
+        setChatFetchAdapter(null); sec.resetDailyBudgets(); sec.rateLimiter.clear();
+        const appSrc13 = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8");
+        assert(appSrc13.includes('apiFetch("/api/chat"') && appSrc13.includes('code === "session_required"'), "Audit 23.13: Web app obtains and auto-renews its session");
+      }
+
+      // 23.14 Local Ollama discovery (mock Ollama server on loopback, deterministic)
+      {
+        const mockOllama = http.createServer((req, res) => {
+          let body = ""; req.on("data", c => body += c); req.on("end", () => {
+            res.setHeader("Content-Type", "application/json");
+            if (req.url === "/api/tags") return res.end(JSON.stringify({ models: [{ name: "qwen2.5:0.5b" }, { name: "moondream:latest" }, { name: "nomic-embed-text:latest" }, { name: "llava:latest" }] }));
+            if (req.url === "/api/show") {
+              const name = JSON.parse(body || "{}").model;
+              const caps = { "qwen2.5:0.5b": ["completion"], "moondream:latest": ["completion", "vision"], "nomic-embed-text:latest": ["embedding"], "llava:latest": ["completion", "vision"] }[name];
+              return caps ? res.end(JSON.stringify({ capabilities: caps })) : (res.statusCode = 404, res.end("{}"));
+            }
+            res.statusCode = 404; res.end("{}");
+          });
+        });
+        await new Promise(r => mockOllama.listen(0, "127.0.0.1", r));
+        const savedDisc = process.env.OLLAMA_DISCOVERY, savedBase = process.env.OLLAMA_BASE_URL;
+        delete process.env.OLLAMA_DISCOVERY; delete process.env.VERCEL;
+        process.env.OLLAMA_BASE_URL = `http://127.0.0.1:${mockOllama.address().port}`;
+        const md = mk({}, {}, "GET"); await modelsH(md.req, md.res);
+        const list = md.res.getData().models.filter(m => m.provider === "ollama");
+        const av = Object.fromEntries(list.map(m => [m.id, m]));
+        assert(av["ollama/qwen2.5:0.5b"]?.availability === "ready" && av["ollama/moondream"]?.availability === "ready", "Audit 23.14: Installed Ollama models are discovered and offered as ready");
+        assert(!av["ollama/nomic-embed-text"], "Audit 23.14: Embedding-only Ollama models are not offered for chat");
+        assert(av["ollama/moondream"].supportsVision === true && av["ollama/qwen2.5:0.5b"].supportsVision === false, "Audit 23.14: Vision support comes from Ollama's declared capabilities, not the name");
+        assert(av["ollama/llava"]?.availability === "ready" && av["ollama/llama3"]?.availability === "not-installed", "Audit 23.14: Curated Ollama models marked ready/not-installed from the real install list");
+        await new Promise(r => mockOllama.close(r));
+        const off = mk({}, {}, "GET"); await modelsH(off.req, off.res);
+        assert(off.res.getData().models.filter(m => m.provider === "ollama").every(m => m.availability === "ollama-offline"), "Audit 23.14: Ollama not running -> models reported 'ollama-offline'");
+        process.env.VERCEL = "1";
+        const host = mk({}, {}, "GET"); await modelsH(host.req, host.res);
+        assert(host.res.getData().models.filter(m => m.provider === "ollama").every(m => m.availability === "local-only") && !host.res.getData().models.some(m => m.discovered), "Audit 23.14: Hosted deployment never probes Ollama");
+        delete process.env.VERCEL;
+        if (savedDisc === undefined) delete process.env.OLLAMA_DISCOVERY; else process.env.OLLAMA_DISCOVERY = savedDisc;
+        if (savedBase === undefined) delete process.env.OLLAMA_BASE_URL; else process.env.OLLAMA_BASE_URL = savedBase;
+      }
+
+      // 23.15 There is deliberately no API-key field in Settings: nothing may tell users to enter one there
+      {
+        const sources = ["public/app.js", "api/chat.js", "api/_security.js"].map(f => fs.readFileSync(path.join(__dirname, f), "utf8")).join("\n");
+        assert(!/key in \*{0,2}Settings|Add it in Settings|key in Settings ⚙️|provide your free API key in Settings|own free[^"`]*key in Settings/i.test(sources), "Audit 23.15: No message directs users to a non-existent API-key field in Settings");
+        const appSrc15 = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8");
+        assert(appSrc15.includes("dropdown-hidden-note") && appSrc15.includes('"🔒 Not enabled on this site"'), "Audit 23.15: Models unavailable on this deployment are hidden from the quick picker and labelled honestly");
+      }
 
       // 23.11 UI honesty & features (static guards)
       const html = fs.readFileSync(path.join(__dirname, "public/index.html"), "utf8");

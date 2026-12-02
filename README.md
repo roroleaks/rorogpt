@@ -53,6 +53,7 @@ RoroGPT supports four distinct free-access options:
 - **Setup**: Install [Ollama](https://ollama.com) on your machine. Start Ollama and pull any model (e.g. `ollama run llama3.2-vision`).
 - **Default Endpoint**: `http://127.0.0.1:11434`. Configurable via `OLLAMA_BASE_URL`.
 - **Models**: `ollama/llama3.2-vision`, `ollama/llava`, `ollama/llama3`, `ollama/deepseek-r1`, and any locally installed model.
+- **Auto-discovery**: when RoroGPT runs next to Ollama, the model picker lists the models you actually have installed (vision support is read from Ollama's own capability data), marks catalog models you haven't pulled as *"Not installed (ollama pull …)"*, and shows *"Ollama not running"* if the service is down. Embedding-only models are excluded from chat. Disable with `OLLAMA_DISCOVERY=false`.
 - **Hosted site note**: Ollama models only work when you run RoroGPT on the same computer as Ollama (`npm start`). On the hosted Vercel site they are shown as *"Only when run locally"*, and a request returns a clear error — **your message is never silently sent to a cloud model instead** (cloud fallback is opt-in via `OLLAMA_CLOUD_FALLBACK=true`).
 
 > **Availability on a deployment**: `/api/models` reports each model as `ready`, `needs-key` (no server key for that provider — users can add their own free key in Settings) or `local-only`. The model picker shows this honestly instead of offering models that cannot answer.
@@ -93,10 +94,11 @@ npm start
 ```
 Open **[http://localhost:3000](http://localhost:3000)** in your browser!
 
-### 2. Add Your Free API Key
-- Click **Settings ⚙️** inside the web app.
-- Paste your 100% Free Groq key (`gsk_...`), Gemini key (`AIza...`), or Cerebras key (`csk-...`).
-- It saves securely in your browser's localStorage!
+### 2. Add Your Free API Keys (server-side)
+- Copy `.env.example` to `.env` and set any of `GROQ_API_KEY` (`gsk_...`), `GEMINI_API_KEY` (`AIza...`), `CEREBRAS_API_KEY` (`csk-...`).
+- On Vercel, add the same names under **Project → Settings → Environment Variables** and redeploy.
+- Keys stay on the server and are never sent to the browser. Providers without a key are shown as *"Not enabled on this site"*.
+- **Free-tier note:** use keys from accounts **without billing enabled** so usage stays on the providers' free tiers.
 
 ---
 
@@ -131,6 +133,12 @@ RoroGPT includes a hardened access boundary designed to prevent abuse and proxy 
   - `RATE_LIMIT_MAX_FETCH`: Max URL retrievals per IP per window (default: `20`).
 - Rejections return **HTTP 429** with a `Retry-After` header and clean JSON error messages.
 - *Production Note*: For multi-instance, distributed deployments, a shared store (such as Upstash Redis) is recommended.
+
+### 3b. Shared Free-Quota Protection (no token required for visitors)
+- Provider free tiers have **per-organization daily quotas shared by every visitor**. The `Origin` header can be forged by scripts, so it no longer grants access on its own.
+- The web app obtains a **signed, IP-bound, HttpOnly session** from `/api/session` (12 h, HMAC-SHA256 with `APP_SESSION_SECRET`) and renews it automatically. A copied cookie does not work from another IP.
+- Each IP gets a **daily allowance** of server-funded usage (`DAILY_REQUESTS_PER_IP`, default 200; `DAILY_TOKENS_PER_IP`, default ~60K), so one visitor or script cannot exhaust the shared quota. Resets at 00:00 UTC.
+- Limitation: counters are in-memory per serverless instance. For a hard guarantee, set `APP_API_TOKEN` (private instance) or use a shared store.
 
 ### 4. Hardened Security Headers
 All responses automatically include:
@@ -174,6 +182,13 @@ npm test
 - **Client-Side Markdown & XSS Defense**: Verifies DOMPurify sanitization stripping executable scripts, malicious event handlers (`onerror`, `onload`), dangerous URI schemes (`javascript:`, `vbscript:`, `data:`), KaTeX formula safety, and safe link formatting.
 - **Safe innerHTML & Attachment Storage**: Verifies safe DOM node generation, IndexedDB binary storage for image attachments outside `localStorage`, quota error recovery, and consistent model metadata attribution across chat exports (`.md` and `.json`).
 - **Network Call Monitor**: Actively monitors all outbound network calls during execution and verifies that **exactly 0 external calls** were attempted.
+
+### 1b. Deployment Smoke Test (preview or production)
+
+```bash
+VERCEL_AUTOMATION_BYPASS_SECRET=<from Vercel → Deployment Protection> node scripts/smoke-deploy.mjs https://<deployment>.vercel.app
+```
+Checks the app, SRI, security headers, catalog honesty, the auth/session boundary, SSRF blocking, hosted-Ollama refusal and one real streamed chat. Previews stay private; the bypass secret is only needed for protected previews.
 
 ### 2. Opt-In Live Smoke Tests (`npm run test:live`)
 
