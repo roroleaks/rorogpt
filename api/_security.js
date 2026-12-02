@@ -1,5 +1,6 @@
 // Security Access Boundary, CORS Allowlist, Rate Limiting & Auth for RoroGPT
 import crypto from "node:crypto";
+import net from "node:net";
 
 /**
  * ==========================================================
@@ -298,8 +299,25 @@ function b64url(buf) {
   return Buffer.from(buf).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
+// Sessions are bound to the client's NETWORK (IPv4 /24, IPv6 /48), not the exact address: carrier-grade
+// NAT, corporate proxy pools and IPv6 privacy addresses rotate the exact IP between requests, but a cookie
+// replayed from a different network is still rejected.
+export function networkPrefix(ip) {
+  let a = String(ip || "").trim().toLowerCase();
+  if (a.startsWith("::ffff:") && net.isIPv4(a.slice(7))) a = a.slice(7);
+  if (net.isIPv4(a)) return a.split(".").slice(0, 3).join(".") + ".0/24";
+  if (net.isIPv6(a)) {
+    const [head, tail = ""] = a.split("::");
+    const h = head ? head.split(":") : [];
+    const t = tail ? tail.split(":") : [];
+    const full = [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t];
+    return full.slice(0, 3).map(x => parseInt(x || "0", 16).toString(16)).join(":") + "::/48";
+  }
+  return a;
+}
+
 function ipTag(ip) {
-  return crypto.createHmac("sha256", getSessionSecret()).update("ip|" + (ip || "")).digest("hex").slice(0, 16);
+  return crypto.createHmac("sha256", getSessionSecret()).update("net|" + networkPrefix(ip)).digest("hex").slice(0, 16);
 }
 
 export function createSessionToken(ip, now = Date.now()) {

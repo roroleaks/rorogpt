@@ -5360,7 +5360,11 @@ async function runTests() {
         const ok = mk({ model: "openai/gpt-oss-20b", messages: [{ role: "user", content: "hi" }] }, baseHeaders("203.0.113.7", { cookie }));
         assert(sec.checkAuth(ok.req, ok.res) === true && ok.req.serverFunded === true, "Audit 23.13: Valid session from the same IP is accepted as server-funded");
         const replay = mk({}, baseHeaders("198.51.100.9", { cookie }));
-        assert(sec.checkAuth(replay.req, replay.res) === false, "Audit 23.13: Session cookie replayed from a different IP is rejected");
+        assert(sec.checkAuth(replay.req, replay.res) === false, "Audit 23.13: Session cookie replayed from a different network is rejected");
+        const rotated = mk({}, baseHeaders("203.0.113.200", { cookie }));
+        assert(sec.checkAuth(rotated.req, rotated.res) === true, "Audit 23.13: Session survives an address change within the same /24 (CGNAT, proxy pools)");
+        assert(sec.networkPrefix("2001:db8:abcd:12::1") === sec.networkPrefix("2001:db8:abcd:ffff::99") && sec.networkPrefix("2001:db8:abcd::1") !== sec.networkPrefix("2001:db8:abce::1"), "Audit 23.13: IPv6 sessions bound to the /48 network");
+        assert(sec.networkPrefix("::ffff:203.0.113.7") === "203.0.113.0/24", "Audit 23.13: IPv4-mapped IPv6 normalised to its IPv4 /24");
         const tampered = cookie.replace(/.$/, c => (c === "A" ? "B" : "A"));
         const bad = mk({}, baseHeaders("203.0.113.7", { cookie: tampered }));
         assert(sec.checkAuth(bad.req, bad.res) === false, "Audit 23.13: Tampered session signature is rejected");
