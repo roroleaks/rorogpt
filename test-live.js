@@ -30,11 +30,11 @@ async function runLiveTests() {
     testKey = process.env.GROQ_API_KEY;
   } else if (process.env.GEMINI_API_KEY) {
     provider = "gemini";
-    modelId = "gemini-2.0-flash";
+    modelId = "gemini-3.6-flash";
     testKey = process.env.GEMINI_API_KEY;
   } else if (process.env.CEREBRAS_API_KEY) {
     provider = "cerebras";
-    modelId = "qwen3.8-27b";
+    modelId = "qwen-3.8-27b";
     testKey = process.env.CEREBRAS_API_KEY;
   }
 

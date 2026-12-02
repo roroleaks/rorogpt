@@ -32,16 +32,19 @@ RoroGPT supports four distinct free-access options:
 ### 2. 🌟 Google Gemini (Google AI Studio Free Tier)
 - **Status**: Available on Google AI Studio's free tier where eligible (subject to regional availability and quota policies).
 - **Models**:
-  - `gemini-2.5-flash`: Google's flagship multimodal model with adaptive thinking and 1M context.
-  - `gemini-2.0-flash`: Google's stable multimodal model with 1M context (Gemini 1.5 Flash was retired Sept 2025).
+  - `gemini-3.8-flash`: Google's most capable Flash model (free tier).
+  - `gemini-3.6-flash`: Stable multimodal Flash model (official replacement for Gemini 2.0 Flash, shut down June 2026).
+  - `gemini-3.5-flash-lite`: Fast lite model with image input (official replacement for Gemini 2.5 Flash, shut down Dec 2026).
+  - Only models Google lists as **"Free of charge"** on the Free Tier are included. Gemini 4 Carbon/Neon/Argon are paid-only and excluded. On Google's free tier, prompts may be used to improve Google's products.
 - **Get Free Key**: [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
 
 ### 3. 🚀 Cerebras Cloud (Developer Free Tier)
 - **Status**: Available on Cerebras Cloud free tier where eligible (subject to Cerebras rate limits and terms).
-- **Performance**: 1800+ tokens/second inference on CS-3 wafer-scale engines.
+- **Performance**: ~1850–3000 tokens/second inference on wafer-scale hardware.
 - **Models**:
-  - `llama3.1-70b`: Meta Llama 3.1 70B on Cerebras CS-3.
-  - `qwen3.8-27b`: Alibaba Qwen 3.8 27B on Cerebras CS-3 (recommended migration target for retired llama3.3-70b and gemma-4-31b).
+  - `gpt-oss-120b`: OpenAI's open-weight 120B reasoning model (~3000 tok/s, 65K context on the free trial tier).
+  - `qwen-3.8-27b`: Alibaba Qwen 3.8 27B (~1850 tok/s, 64K context on the free trial tier).
+  - These are the only Cerebras Shared Inference models as of Dec 2026 (`llama3.1-70b` is deprecated).
 - **Get Free Key**: [cloud.cerebras.ai](https://cloud.cerebras.ai).
 
 ### 4. 💻 Local Ollama (100% Offline & Private)

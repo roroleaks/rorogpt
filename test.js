@@ -121,9 +121,9 @@ async function runTests() {
   const fnMatch = appJsSource.match(/function\s+inferProvider\s*\([\s\S]*?\n\}/);
   assert(Boolean(fnMatch), "inferProvider function body found in public/app.js");
   const inferProviderFn = new Function(`${fnMatch[0]}; return inferProvider;`)();
-  assert(inferProviderFn("gemini-2.0-flash") === "gemini", "inferProvider: maps gemini-2.0-flash to gemini");
+  assert(inferProviderFn("gemini-3.6-flash") === "gemini", "inferProvider: maps gemini-3.6-flash to gemini");
   assert(inferProviderFn("gemini-1.5-pro") === "gemini", "inferProvider: maps gemini-1.5-pro to gemini");
-  assert(inferProviderFn("cerebras/llama3.1-70b") === "cerebras", "inferProvider: maps cerebras/* to cerebras");
+  assert(inferProviderFn("cerebras/gpt-oss-120b") === "cerebras", "inferProvider: maps cerebras/* to cerebras");
   assert(inferProviderFn("ollama/llama3.2") === "ollama", "inferProvider: maps ollama/* to ollama");
   assert(inferProviderFn("qwen/qwen3.8-27b") === "groq", "inferProvider: maps Groq model to groq");
   assert(inferProviderFn("meta-llama/llama-3.1-70b") === "groq", "inferProvider: maps Groq llama model to groq");
@@ -188,15 +188,15 @@ async function runTests() {
     const hasGroqGptOss = data.models.some(m => m.id === "openai/gpt-oss-120b" && m.provider === "groq");
     assert(hasGroqGptOss, "100% Free Groq flagship model 'openai/gpt-oss-120b' (350 tok/s) is present");
 
-    const hasGemini = data.models.some(m => m.id === "gemini-2.0-flash" && m.provider === "gemini");
-    assert(hasGemini, "100% Free Google model 'gemini-2.0-flash' is present");
-    const hasGemini25 = data.models.some(m => m.id === "gemini-2.5-flash" && m.provider === "gemini");
-    assert(hasGemini25, "100% Free Google flagship model 'gemini-2.5-flash' is present");
+    const hasGemini = data.models.some(m => m.id === "gemini-3.6-flash" && m.provider === "gemini");
+    assert(hasGemini, "100% Free Google model 'gemini-3.6-flash' is present");
+    const hasGemini25 = data.models.some(m => m.id === "gemini-3.8-flash" && m.provider === "gemini");
+    assert(hasGemini25, "100% Free Google flagship model 'gemini-3.8-flash' is present");
 
-    const hasCerebras = data.models.some(m => m.id === "llama3.1-70b" && m.provider === "cerebras");
-    const hasCerebrasQwen = data.models.some(m => m.id === "qwen3.8-27b" && m.provider === "cerebras");
-    assert(hasCerebras, "100% Free Cerebras model 'llama3.1-70b' is present");
-    assert(hasCerebrasQwen, "100% Free Cerebras model 'qwen3.8-27b' (migration target for deprecated llama3.3-70b / gemma-4-31b) is present");
+    const hasCerebras = data.models.some(m => m.id === "gpt-oss-120b" && m.provider === "cerebras");
+    const hasCerebrasQwen = data.models.some(m => m.id === "qwen-3.8-27b" && m.provider === "cerebras");
+    assert(hasCerebras, "100% Free Cerebras model 'gpt-oss-120b' is present");
+    assert(hasCerebrasQwen, "100% Free Cerebras model 'qwen-3.8-27b' (migration target for deprecated llama3.3-70b / gemma-4-31b) is present");
 
     const hasLocal = data.models.some(m => m.provider === "ollama" || m.provider === "local");
     assert(hasLocal, "100% Free Local Ollama offline models are present");
@@ -264,9 +264,17 @@ async function runTests() {
   assert(fs.existsSync(path.join(__dirname, "api/fetch-url.js")), "api/fetch-url.js exists");
 
   // Check client libraries in HTML
-  assert(htmlContent.includes("pdf.min.js"), "PDF.js parser included in HTML");
-  assert(htmlContent.includes("mammoth.browser.min.js"), "Mammoth DOCX parser included in HTML");
-  assert(htmlContent.includes("jszip.min.js"), "JSZip package parser included in HTML");
+  // Document parsers are loaded on demand by app.js (with Subresource Integrity) instead of blocking page load
+  {
+    const appSrc4 = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8");
+    const lazyBlock = appSrc4.slice(appSrc4.indexOf("const LAZY_LIBS"), appSrc4.indexOf("const lazyLibPromises"));
+    assert(/pdf\.min\.js"[\s\S]*?integrity: "sha384-/.test(lazyBlock), "PDF.js parser available via SRI-pinned on-demand loader");
+    assert(/mammoth\.browser\.min\.js"[\s\S]*?integrity: "sha384-/.test(lazyBlock), "Mammoth DOCX parser available via SRI-pinned on-demand loader");
+    assert(/jszip\.min\.js"[\s\S]*?integrity: "sha384-/.test(lazyBlock), "JSZip package parser available via SRI-pinned on-demand loader");
+    assert(!/<script src="[^"]*(pdf\.min|mammoth\.browser\.min|jszip\.min)\.js"/.test(htmlContent), "Heavy document parsers are not render-blocking scripts in index.html");
+    const cdnTags = htmlContent.match(/<(script|link)[^>]+(src|href)="https:\/\/cdn[^"]+"[^>]*>/g) || [];
+    assert(cdnTags.length > 0 && cdnTags.every(t => /integrity="sha(384|512)-/.test(t) && /crossorigin="anonymous"/.test(t)), "Every CDN script/stylesheet in index.html carries an SRI integrity hash");
+  }
 
   // Check Attachment Menu & Controls in HTML
   assert(htmlContent.includes('id="attachMenuBtn"'), "'+' Attachment button present beside composer");
@@ -340,9 +348,9 @@ async function runTests() {
     const res = await fetch(`${baseUrl}/api/models`);
     const data = await res.json();
     const visionModels = data.models.filter(m => m.supportsVision === true);
-    assert(visionModels.length >= 2, `Identified ${visionModels.length} vision-capable models (e.g. Gemini 2.0 Flash, Llama 3.2 Vision)`);
-    const hasGeminiVision = visionModels.some(m => m.id === "gemini-2.0-flash");
-    assert(hasGeminiVision, "gemini-2.0-flash has supportsVision: true");
+    assert(visionModels.length >= 2, `Identified ${visionModels.length} vision-capable models (e.g. Gemini 3.6 Flash, Llama 3.2 Vision)`);
+    const hasGeminiVision = visionModels.some(m => m.id === "gemini-3.6-flash");
+    assert(hasGeminiVision, "gemini-3.6-flash has supportsVision: true");
 
     const hasOllamaLlamaVision = visionModels.some(m => m.id === "ollama/llama3.2-vision" && m.supportsVision === true);
     assert(hasOllamaLlamaVision, "100% Free Ollama Llama 3.2 Vision has supportsVision: true");
@@ -1298,7 +1306,7 @@ async function runTests() {
 
     // Expose helpers, state, and DOM inside testDom11
     testDom11.window.eval(`
-      var DEFAULT_CHAT_MODEL = window.DEFAULT_CHAT_MODEL = "gemini-2.0-flash";
+      var DEFAULT_CHAT_MODEL = window.DEFAULT_CHAT_MODEL = "gemini-3.6-flash";
       var DEFAULT_EMBEDDING_MODEL = window.DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small";
 
       var DOM = window.DOM = {
@@ -1745,7 +1753,7 @@ async function runTests() {
 
     const geminiReq = createMockReqRes({
       provider: "gemini",
-      model: "gemini-2.0-flash",
+      model: "gemini-3.6-flash",
       apiKey: "AIzaSyTestValidGeminiKey",
       messages: [{ role: "user", content: "hi" }]
     });
@@ -1766,7 +1774,7 @@ async function runTests() {
 
     const cerebrasReq = createMockReqRes({
       provider: "cerebras",
-      model: "cerebras/llama3.1-70b",
+      model: "cerebras/gpt-oss-120b",
       apiKey: "csk-testvalidcerebraskey",
       messages: [{ role: "user", content: "hi" }]
     });
@@ -1798,7 +1806,7 @@ async function runTests() {
     // 12.8 Case 8: Groq keys cannot authenticate Gemini or Cerebras requests
     const groqKeyOnGemini = createMockReqRes({
       provider: "gemini",
-      model: "gemini-2.0-flash",
+      model: "gemini-3.6-flash",
       apiKey: "gsk_testkey123456",
       messages: [{ role: "user", content: "hi" }]
     });
@@ -1807,7 +1815,7 @@ async function runTests() {
 
     const groqKeyOnCerebras = createMockReqRes({
       provider: "cerebras",
-      model: "cerebras/llama3.1-70b",
+      model: "cerebras/gpt-oss-120b",
       apiKey: "gsk_testkey123456",
       messages: [{ role: "user", content: "hi" }]
     });
@@ -1826,7 +1834,7 @@ async function runTests() {
 
     const geminiKeyOnCerebras = createMockReqRes({
       provider: "cerebras",
-      model: "cerebras/llama3.1-70b",
+      model: "cerebras/gpt-oss-120b",
       apiKey: "AIzaSyTestKey12345",
       messages: [{ role: "user", content: "hi" }]
     });
@@ -1845,7 +1853,7 @@ async function runTests() {
 
     const cerebrasKeyOnGemini = createMockReqRes({
       provider: "gemini",
-      model: "gemini-2.0-flash",
+      model: "gemini-3.6-flash",
       apiKey: "csk-testkey12345",
       messages: [{ role: "user", content: "hi" }]
     });
@@ -1872,7 +1880,7 @@ async function runTests() {
     // 12.12 Case 12: Valid model name for one provider rejected if sent under a different provider (cross-provider mismatch)
     const mismatch1 = createMockReqRes({
       provider: "groq",
-      model: "gemini-2.0-flash",
+      model: "gemini-3.6-flash",
       apiKey: "gsk_test123",
       messages: [{ role: "user", content: "hi" }]
     });
@@ -1890,7 +1898,7 @@ async function runTests() {
 
     const mismatch3 = createMockReqRes({
       provider: "ollama",
-      model: "cerebras/llama3.1-70b",
+      model: "cerebras/gpt-oss-120b",
       messages: [{ role: "user", content: "hi" }]
     });
     await chatHandler(mismatch3.req, mismatch3.res);
@@ -2056,12 +2064,12 @@ async function runTests() {
       var sfx = window.sfx = { playPop: () => {}, playReceive: () => {} };
 
       var state = window.state = {
-        activeModel: "gemini-2.0-flash",
+        activeModel: "gemini-3.6-flash",
         activeProvider: "gemini",
         activeLibFilter: "all",
         libraryItems: [],
         attachments: [],
-        models: [{ id: "gemini-2.0-flash", supportsVision: true }],
+        models: [{ id: "gemini-3.6-flash", supportsVision: true }],
         skills: [],
         chats: {},
         currentChatId: null,
@@ -2152,7 +2160,7 @@ async function runTests() {
         id: "chat_text_1",
         title: "Text Chat",
         createdAt: 1000,
-        model: "gemini-2.0-flash",
+        model: "gemini-3.6-flash",
         messages: [
           { role: "user", content: "Hello RoroGPT" },
           { role: "assistant", content: "Hello! How can I help you today?" }
@@ -2188,7 +2196,7 @@ async function runTests() {
       id: "chat_with_img",
       title: "Image Chat",
       createdAt: 2000,
-      model: "gemini-2.0-flash",
+      model: "gemini-3.6-flash",
       messages: [
         {
           role: "user",
@@ -2440,7 +2448,7 @@ async function runTests() {
       id: "chat_with_img",
       title: "Image Chat",
       createdAt: 2000,
-      model: "gemini-2.0-flash",
+      model: "gemini-3.6-flash",
       messages: [
         {
           role: "user",
@@ -2564,8 +2572,8 @@ async function runTests() {
         attachments: [],
         models: [
           { id: "qwen/qwen3.8-27b", name: "Qwen 3.8 27B (Groq)", provider: "groq", speed: "⚡ Free", color: "#10b981" },
-          { id: "gemini-2.0-flash", name: "Gemini 2.0 Flash (Google)", provider: "gemini", speed: "⚡ Instant", color: "#3b82f6" },
-          { id: "cerebras/llama3.1-70b", name: "Llama 3.1 70B (Cerebras)", provider: "cerebras", speed: "⚡ Blazing", color: "#8b5cf6" },
+          { id: "gemini-3.6-flash", name: "Gemini 3.6 Flash (Google)", provider: "gemini", speed: "⚡ Instant", color: "#3b82f6" },
+          { id: "cerebras/gpt-oss-120b", name: "GPT OSS 120B (Cerebras)", provider: "cerebras", speed: "⚡ Blazing", color: "#8b5cf6" },
           { id: "ollama/llama3.2", name: "Llama 3.2 3B (Local Ollama)", provider: "ollama", speed: "💻 Local", color: "#06b6d4" }
         ],
         skills: [],
@@ -2625,8 +2633,8 @@ async function runTests() {
     win.DEFAULT_CHAT_MODEL = "qwen/qwen3.8-27b";
     win.state.models = [
       { id: "qwen/qwen3.8-27b", name: "Qwen 3.8 27B (Groq)", provider: "groq", speed: "⚡ Free", color: "#10b981" },
-      { id: "gemini-2.0-flash", name: "Gemini 2.0 Flash (Google)", provider: "gemini", speed: "⚡ Instant", color: "#3b82f6" },
-      { id: "cerebras/llama3.1-70b", name: "Llama 3.1 70B (Cerebras)", provider: "cerebras", speed: "⚡ Blazing", color: "#8b5cf6" },
+      { id: "gemini-3.6-flash", name: "Gemini 3.6 Flash (Google)", provider: "gemini", speed: "⚡ Instant", color: "#3b82f6" },
+      { id: "cerebras/gpt-oss-120b", name: "GPT OSS 120B (Cerebras)", provider: "cerebras", speed: "⚡ Blazing", color: "#8b5cf6" },
       { id: "ollama/llama3.2", name: "Llama 3.2 3B (Local Ollama)", provider: "ollama", speed: "💻 Local", color: "#06b6d4" }
     ];
 
@@ -2649,11 +2657,11 @@ async function runTests() {
       provider: "groq",
       messages: []
     };
-    const selectRes = win.selectModel("gemini-2.0-flash", "gemini");
+    const selectRes = win.selectModel("gemini-3.6-flash", "gemini");
     assert(selectRes === true, "Fix 8: Case 2 - selectModel succeeded for catalog model");
-    assert(win.state.activeModel === "gemini-2.0-flash", "Fix 8: Case 2 - state.activeModel updated");
+    assert(win.state.activeModel === "gemini-3.6-flash", "Fix 8: Case 2 - state.activeModel updated");
     assert(win.state.activeProvider === "gemini", "Fix 8: Case 2 - state.activeProvider updated");
-    assert(win.state.chats[activeChatId].model === "gemini-2.0-flash", "Fix 8: Case 2 - Active chat model updated to new selection");
+    assert(win.state.chats[activeChatId].model === "gemini-3.6-flash", "Fix 8: Case 2 - Active chat model updated to new selection");
     assert(win.state.chats[activeChatId].provider === "gemini", "Fix 8: Case 2 - Active chat provider updated to new selection");
     assert(win.state.chats.chat_inactive.model === "qwen/qwen3.8-27b", "Fix 8: Case 2 - Inactive chat model remains completely unchanged");
     assert(win.state.chats.chat_inactive.provider === "groq", "Fix 8: Case 2 - Inactive chat provider remains completely unchanged");
@@ -2663,11 +2671,11 @@ async function runTests() {
       { role: "user", content: "Hello Qwen" },
       { role: "assistant", content: "Hello! I am Qwen.", model: "qwen/qwen3.8-27b", provider: "groq", modelName: "Qwen 3.8 27B" }
     ];
-    win.selectModel("cerebras/llama3.1-70b", "cerebras");
+    win.selectModel("cerebras/gpt-oss-120b", "cerebras");
     const histMsg = win.state.chats[activeChatId].messages[1];
     assert(histMsg.model === "qwen/qwen3.8-27b", "Fix 8: Case 3 - Historical assistant message model is NOT mutated by selectModel");
     assert(histMsg.provider === "groq", "Fix 8: Case 3 - Historical assistant message provider is NOT mutated by selectModel");
-    assert(win.state.chats[activeChatId].model === "cerebras/llama3.1-70b", "Fix 8: Case 3 - Chat current selection updated to Cerebras");
+    assert(win.state.chats[activeChatId].model === "cerebras/gpt-oss-120b", "Fix 8: Case 3 - Chat current selection updated to Cerebras");
 
     // 14.4 Case 4: A new assistant message records the exact model and provider used for its request
     let interceptedReqBody = null;
@@ -2699,10 +2707,10 @@ async function runTests() {
     win.DOM.chatInput.value = "Tell me a fact";
     await win.sendMessage();
     assert(interceptedReqBody !== null, "Fix 8: Case 4 - Outbound chat request dispatched");
-    assert(interceptedReqBody.model === "cerebras/llama3.1-70b", "Fix 8: Case 4 - Outbound request sent requested model");
+    assert(interceptedReqBody.model === "cerebras/gpt-oss-120b", "Fix 8: Case 4 - Outbound request sent requested model");
     assert(interceptedReqBody.provider === "cerebras", "Fix 8: Case 4 - Outbound request sent requested provider");
     const newBotMsg = win.state.chats[activeChatId].messages[win.state.chats[activeChatId].messages.length - 1];
-    assert(newBotMsg.model === "cerebras/llama3.1-70b", "Fix 8: Case 4 - Assistant message recorded requested model ID");
+    assert(newBotMsg.model === "cerebras/gpt-oss-120b", "Fix 8: Case 4 - Assistant message recorded requested model ID");
     assert(newBotMsg.provider === "cerebras", "Fix 8: Case 4 - Assistant message recorded requested provider ID");
     assert(newBotMsg.content === "Answer from Cerebras", "Fix 8: Case 4 - Assistant message received content");
 
@@ -2738,7 +2746,7 @@ async function runTests() {
       return originalFetch(url, opts);
     };
 
-    win.selectModel("gemini-2.0-flash", "gemini");
+    win.selectModel("gemini-3.6-flash", "gemini");
     win.DOM.chatInput.value = "Streaming test question";
     const sendPromise = win.sendMessage();
 
@@ -2750,7 +2758,7 @@ async function runTests() {
     await sendPromise;
 
     const streamedBotMsg = win.state.chats[activeChatId].messages[win.state.chats[activeChatId].messages.length - 1];
-    assert(streamedBotMsg.model === "gemini-2.0-flash", "Fix 8: Case 5 - In-flight message strictly retains requested Gemini model");
+    assert(streamedBotMsg.model === "gemini-3.6-flash", "Fix 8: Case 5 - In-flight message strictly retains requested Gemini model");
     assert(streamedBotMsg.provider === "gemini", "Fix 8: Case 5 - In-flight message strictly retains requested Gemini provider");
     assert(win.state.chats[activeChatId].model === "qwen/qwen3.8-27b", "Fix 8: Case 5 - Current conversation model updated to Qwen for subsequent turns");
     assert(win.state.activeModel === "qwen/qwen3.8-27b", "Fix 8: Case 5 - Active client model updated to Qwen for subsequent turns");
@@ -2829,8 +2837,8 @@ async function runTests() {
       }
     });
     assert(usedModels.has("qwen/qwen3.8-27b (groq)"), "Fix 8: Case 9 - Model history includes Qwen turn");
-    assert(usedModels.has("cerebras/llama3.1-70b (cerebras)"), "Fix 8: Case 9 - Model history includes Cerebras turn");
-    assert(usedModels.has("gemini-2.0-flash (gemini)"), "Fix 8: Case 9 - Model history includes Gemini turn");
+    assert(usedModels.has("cerebras/gpt-oss-120b (cerebras)"), "Fix 8: Case 9 - Model history includes Cerebras turn");
+    assert(usedModels.has("gemini-3.6-flash (gemini)"), "Fix 8: Case 9 - Model history includes Gemini turn");
 
     // 14.10 Case 10: Exported JSON preserves per-message model/provider data
     let writtenPCFiles = {};
@@ -2855,8 +2863,8 @@ async function runTests() {
     assert(parsedExportedJson.model === "qwen/qwen3.8-27b", "Fix 8: Case 10 - Exported JSON chat.model matches latest selection");
     assert(parsedExportedJson.provider === "groq", "Fix 8: Case 10 - Exported JSON chat.provider matches latest selection");
     const exportedAssistantMsgs = parsedExportedJson.messages.filter(m => m.role === "assistant");
-    assert(exportedAssistantMsgs.some(m => m.model === "cerebras/llama3.1-70b" && m.provider === "cerebras"), "Fix 8: Case 10 - Exported JSON preserves Cerebras turn");
-    assert(exportedAssistantMsgs.some(m => m.model === "gemini-2.0-flash" && m.provider === "gemini"), "Fix 8: Case 10 - Exported JSON preserves Gemini turn");
+    assert(exportedAssistantMsgs.some(m => m.model === "cerebras/gpt-oss-120b" && m.provider === "cerebras"), "Fix 8: Case 10 - Exported JSON preserves Cerebras turn");
+    assert(exportedAssistantMsgs.some(m => m.model === "gemini-3.6-flash" && m.provider === "gemini"), "Fix 8: Case 10 - Exported JSON preserves Gemini turn");
 
     // 14.11 Case 11: PC-folder Markdown and JSON backups use the same accurate metadata
     const mdFileName = Object.keys(writtenPCFiles).find(f => f.endsWith(".md"));
@@ -2864,8 +2872,8 @@ async function runTests() {
     const exportedMdText = writtenPCFiles[mdFileName];
     assert(exportedMdText.includes("Current Selected Model:"), "Fix 8: Case 11 - PC Markdown backup contains Current Selected Model header");
     assert(exportedMdText.includes("Model History:"), "Fix 8: Case 11 - PC Markdown backup contains Model History summary");
-    assert(exportedMdText.includes("### 🤖 RoroGPT (cerebras/llama3.1-70b • Provider: cerebras)"), "Fix 8: Case 11 - PC Markdown backup contains exact Cerebras turn attribution");
-    assert(exportedMdText.includes("### 🤖 RoroGPT (gemini-2.0-flash • Provider: gemini)"), "Fix 8: Case 11 - PC Markdown backup contains exact Gemini turn attribution");
+    assert(exportedMdText.includes("### 🤖 RoroGPT (cerebras/gpt-oss-120b • Provider: cerebras)"), "Fix 8: Case 11 - PC Markdown backup contains exact Cerebras turn attribution");
+    assert(exportedMdText.includes("### 🤖 RoroGPT (gemini-3.6-flash • Provider: gemini)"), "Fix 8: Case 11 - PC Markdown backup contains exact Gemini turn attribution");
 
     // 14.12 Case 12: A malformed or unavailable model value is handled safely
     const rejectedFree = win.selectModel("meta-llama/llama-3-8b:free");
@@ -3069,7 +3077,7 @@ async function runTests() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         provider: "groq",
-        model: "gemini-2.0-flash", // Belongs to gemini, not groq
+        model: "gemini-3.6-flash", // Belongs to gemini, not groq
         apiKey: "gsk_test",
         messages: [{ role: "user", content: "test" }]
       })
@@ -4990,13 +4998,13 @@ async function runTests() {
 
         const testImageDataUrl = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
 
-        // Multimodal request to vision-capable model (gemini-2.0-flash)
+        // Multimodal request to vision-capable model (gemini-3.6-flash)
         const visionChatRes = await fetch(`${baseUrl}/api/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             provider: "gemini",
-            model: "gemini-2.0-flash",
+            model: "gemini-3.6-flash",
             apiKey: "AIzaSyMockVisionKey12345",
             messages: [{
               role: "user",
@@ -5120,6 +5128,13 @@ async function runTests() {
       "gemini-1.5-flash",
       "gemini-1.5-pro",
       "gemini-2.0-flash-lite",
+      "gemini-2.0-flash",
+      "gemini-2.5-flash",
+      "gemini-2.5-pro",
+      "gemini-4-carbon",
+      "gemini-4-neon",
+      "gemini-4-argon",
+      "llama3.1-70b",
       "llama3.1-8b",
       "llama3.3-70b",
       "llama-3.3-70b-versatile",
@@ -5136,7 +5151,7 @@ async function runTests() {
     assert(modelsRes.status === 200, "Catalog Freshness: GET /api/models returns HTTP 200");
     const modelsData = await modelsRes.json();
     assert(modelsData.success === true && Array.isArray(modelsData.models), "Catalog Freshness: Models array returned");
-    assert(modelsData.models.length === 12, `Catalog Freshness: Exactly 12 models in curated catalog (found ${modelsData.models.length})`);
+    assert(modelsData.models.length === 13, `Catalog Freshness: Exactly 13 models in curated catalog (found ${modelsData.models.length})`);
 
     // 1. No model ID in served payload appears in DEPRECATED_IDS
     for (const m of modelsData.models) {
@@ -5163,7 +5178,7 @@ async function runTests() {
       assert(isApproved, `Catalog Freshness: Model '${m.id}' provider '${m.provider}' is approved`);
     }
 
-    assert(true, "Catalog Freshness: All 12 models verified fresh, current, and active");
+    assert(true, "Catalog Freshness: All 13 models verified fresh, current, and active");
   } catch (err) {
     assert(false, `Test Suite 22 failed with error: ${err.message}\n${err.stack}`);
   }
@@ -5253,7 +5268,7 @@ async function runTests() {
       await chatH(big.req, big.res);
       const bigErr = big.res.getData()?.error || "";
       assert(big.res.getStatus() === 413 && bigErr.includes("14,025 tokens") && bigErr.includes("7,000 tokens per minute"), "Audit 23.5b: 413 token-cap error states requested vs allowed tokens");
-      assert(!bigErr.includes("org_") && !bigErr.includes("Gemini 2.0 Flash"), "Audit 23.5b: No org ID leak and no tip pointing to a model that may be unavailable");
+      assert(!bigErr.includes("org_") && !bigErr.includes("Gemini 3.6 Flash"), "Audit 23.5b: No org ID leak and no tip pointing to a model that may be unavailable");
 
       // 23.6 Context fitting for small-context models (ALLaM 4K)
       assert(parseContextTokens("4K") === 4096 && parseContextTokens("1M") === 1000000 && parseContextTokens("Local") === null, "Audit 23.6: Context labels parsed (4K, 1M, Local)");
@@ -5300,13 +5315,25 @@ async function runTests() {
       const mm = mk({}, {}, "GET"); await modelsH(mm.req, mm.res);
       const byId = Object.fromEntries(mm.res.getData().models.map(m => [m.id, m.availability]));
       assert(byId["openai/gpt-oss-20b"] === "ready", "Audit 23.9: Groq model with server key reported 'ready'");
-      assert(byId["gemini-2.5-flash"] === "needs-key" && byId["qwen3.8-27b"] === "needs-key", "Audit 23.9: Gemini/Cerebras without server keys reported 'needs-key'");
+      assert(byId["gemini-3.8-flash"] === "needs-key" && byId["qwen-3.8-27b"] === "needs-key", "Audit 23.9: Gemini/Cerebras without server keys reported 'needs-key'");
       assert(byId["ollama/llama3"] === "local-only", "Audit 23.9: Ollama on hosted deployment reported 'local-only'");
       delete process.env.VERCEL;
 
       // 23.10 SSRF: embedded-IPv4 and benchmark ranges blocked; public stays open
       assert(["198.18.0.1", "64:ff9b::7f00:1", "64:ff9b::10.0.0.1", "::127.0.0.1", "2002:7f00:1::1"].every(isPrivateOrReservedIP), "Audit 23.10: 198.18/15, NAT64, IPv4-compatible and 6to4-embedded private targets blocked");
       assert(!isPrivateOrReservedIP("8.8.8.8") && !isPrivateOrReservedIP("64:ff9b::808:808"), "Audit 23.10: Public IPv4 and public NAT64 targets still allowed");
+
+      // 23.12 Free-only, currently-served catalog (verified against provider docs 2026-12-02)
+      const { ALL_MODELS: catalogNow } = await import("./api/models.js");
+      const ids = catalogNow.map(m => m.id);
+      assert(!ids.some(id => /^gemini-4-(carbon|neon|argon)$/.test(id)), "Audit 23.12: Paid-only Gemini 4 Carbon/Neon/Argon are never in the catalog");
+      assert(!ids.includes("gemini-2.0-flash") && !ids.includes("gemini-2.5-flash") && !ids.includes("llama3.1-70b"), "Audit 23.12: Provider-retired models removed from catalog");
+      assert(ids.includes("qwen-3.8-27b") && !ids.includes("qwen3.8-27b"), "Audit 23.12: Cerebras Qwen uses the provider's exact ID 'qwen-3.8-27b'");
+      assert(catalogNow.filter(m => m.provider === "gemini").every(m => m.supportsVision), "Audit 23.12: Catalogued Gemini models are image-capable");
+      const appSrc12 = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8");
+      assert(/"gemini-2\.0-flash": "gemini-3\.6-flash"/.test(appSrc12) && /"qwen3\.8-27b": "qwen-3\.8-27b"/.test(appSrc12), "Audit 23.12: Saved browser settings migrate retired IDs to official replacements");
+      const html12 = fs.readFileSync(path.join(__dirname, "public/index.html"), "utf8");
+      assert(!html12.includes("sha512-jB0PyjScPZ"), "Audit 23.12: Broken DOMPurify fallback integrity hash replaced");
 
       // 23.11 UI honesty & features (static guards)
       const html = fs.readFileSync(path.join(__dirname, "public/index.html"), "utf8");

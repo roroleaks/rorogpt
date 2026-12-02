@@ -8,7 +8,21 @@ const DEFAULT_CHAT_MODEL = "qwen/qwen3.8-27b";
 const DEFAULT_EMBEDDING_MODEL = "free-fast-vector";
 
 
+// Provider-retired model IDs -> official free replacements (migrates saved browser settings)
+const RETIRED_MODEL_REPLACEMENTS = {
+  "gemini-2.0-flash": "gemini-3.6-flash",       // Google shut down 2026-06-01
+  "gemini-2.5-flash": "gemini-3.5-flash-lite",  // Google shut down 2026-12-01
+  "llama3.1-70b": "gpt-oss-120b",               // Cerebras deprecated
+  "cerebras/llama3.1-70b": "gpt-oss-120b",
+  "qwen3.8-27b": "qwen-3.8-27b",                // corrected Cerebras model ID
+  "cerebras/qwen3.8-27b": "qwen-3.8-27b"
+};
+
 let initialModel = localStorage.getItem("roro_active_model");
+if (initialModel && RETIRED_MODEL_REPLACEMENTS[initialModel]) {
+  initialModel = RETIRED_MODEL_REPLACEMENTS[initialModel];
+  try { localStorage.setItem("roro_active_model", initialModel); } catch {}
+}
 let savedApiKey = (localStorage.getItem("roro_api_key") || "").trim();
 if (savedApiKey && !savedApiKey.startsWith("gsk_") && !savedApiKey.startsWith("AIza") && !savedApiKey.startsWith("csk-")) {
   localStorage.removeItem("roro_api_key");
@@ -390,6 +404,12 @@ function inferProvider(modelId) {
   if (modelId.startsWith("ollama/")) return "ollama";
   if (modelId.startsWith("cerebras/")) return "cerebras";
   if (modelId.startsWith("gemini-")) return "gemini";
+  // Catalog is the source of truth (e.g. Cerebras "gpt-oss-120b" vs Groq "openai/gpt-oss-120b")
+  try {
+    const entry = (typeof state !== "undefined" && Array.isArray(state.models)) ? state.models.find(m => m.id === modelId) : null;
+    if (entry && entry.provider) return entry.provider;
+  } catch {}
+  if (modelId === "gpt-oss-120b" || modelId === "qwen-3.8-27b") return "cerebras";
   return "groq";
 }
 
@@ -842,24 +862,25 @@ async function fetchModels() {
         description: "Alibaba's 27B model on Groq LPUs. Available on Groq developer free tier."
       },
       {
-        id: "gemini-2.0-flash",
-        name: "Gemini 2.0 Flash (Google)",
+        id: "gemini-3.6-flash",
+        name: "Gemini 3.6 Flash (Google)",
         provider: "gemini",
-        speed: "⚡ Instant (~0.3s)",
+        speed: "⚡ Fast",
         badge: "Multimodal",
         color: "#3b82f6",
         icon: "✨",
-        description: "Next-gen multimodal model from Google AI Studio free tier."
+        supportsVision: true,
+        description: "Multimodal model on Google AI Studio's free tier."
       },
       {
-        id: "cerebras/llama3.1-70b",
-        name: "Llama 3.1 70B (Cerebras)",
+        id: "gpt-oss-120b",
+        name: "GPT OSS 120B (Cerebras)",
         provider: "cerebras",
-        speed: "⚡ Blazing (~1800 tok/s)",
+        speed: "🚀 ~3000 tok/s",
         badge: "Speed King",
         color: "#8b5cf6",
         icon: "⚡",
-        description: "Ultra-fast Llama 3.1 70B on Cerebras CS-3. Available on Cerebras free tier."
+        description: "GPT OSS 120B on Cerebras. Available on the Cerebras free trial tier."
       },
       {
         id: "ollama/llama3.2-vision",
@@ -1044,12 +1065,11 @@ function isAllowedModel(modelId) {
     "openai/gpt-oss-120b",
     "openai/gpt-oss-20b",
     "allam-2-7b",
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
-    "llama3.1-70b",
-    "cerebras/llama3.1-70b",
-    "qwen3.8-27b",
-    "cerebras/qwen3.8-27b"
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gpt-oss-120b",
+    "qwen-3.8-27b"
   ];
   if (knownModels.includes(trimmed)) return true;
   if (knownPrefixes.some(p => trimmed.startsWith(p))) return true;
@@ -1154,6 +1174,7 @@ function renderModelsUI() {
     descSpan.className = "option-desc";
     const speedPart = m.speed ? `${m.speed} • ` : "";
     descSpan.textContent = `${speedPart}${m.description || m.tagline || ""}`;
+    descSpan.title = m.description || m.tagline || "";
 
     optionInfo.appendChild(nameSpan);
     optionInfo.appendChild(descSpan);
@@ -1233,7 +1254,7 @@ function renderModelsUI() {
     const speedDiv = document.createElement("div");
     speedDiv.className = "card-speed";
     speedDiv.style.cssText = "font-size: 0.72rem; color: #10b981; font-weight: 700;";
-    speedDiv.textContent = m.speed || "100% Free";
+    speedDiv.textContent = m.speed || "Free tier";
 
     const descDiv = document.createElement("div");
     descDiv.className = "card-m-desc";
@@ -2144,8 +2165,51 @@ async function saveAttachmentToLibrary(id) {
 // ----------------------------------------------------------
 // Document Parsing (PDF.js, Mammoth DOCX, Code/Text)
 // ----------------------------------------------------------
-if (window.pdfjsLib) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+// Heavy parsers (~1 MB together) are only needed when a user uploads a document or skill ZIP,
+// so they are loaded on demand with Subresource Integrity instead of blocking every page load.
+const LAZY_LIBS = {
+  pdfjsLib: {
+    src: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
+    integrity: "sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e"
+  },
+  mammoth: {
+    src: "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js",
+    integrity: "sha384-/cXAMbzovUIKbBERjPmR3SnPTh8siWr5lsvFYj1Uq4XP0yaJUZJmsh0YXyGv5P0y"
+  },
+  JSZip: {
+    src: "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js",
+    integrity: "sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG"
+  }
+};
+const lazyLibPromises = {};
+
+function loadVendorLibrary(globalName) {
+  if (window[globalName]) return Promise.resolve(window[globalName]);
+  if (lazyLibPromises[globalName]) return lazyLibPromises[globalName];
+  const lib = LAZY_LIBS[globalName];
+  if (!lib) return Promise.reject(new Error(`Unknown library ${globalName}`));
+  lazyLibPromises[globalName] = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = lib.src;
+    script.integrity = lib.integrity;
+    script.crossOrigin = "anonymous";
+    script.async = true;
+    script.onload = () => {
+      if (window[globalName]) resolve(window[globalName]);
+      else reject(new Error(`${globalName} failed to initialise.`));
+    };
+    script.onerror = () => {
+      delete lazyLibPromises[globalName];
+      reject(new Error(`Could not load the ${globalName} parser (check your connection).`));
+    };
+    document.head.appendChild(script);
+  }).then(mod => {
+    if (globalName === "pdfjsLib" && mod.GlobalWorkerOptions) {
+      mod.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    }
+    return mod;
+  });
+  return lazyLibPromises[globalName];
 }
 
 async function handleDocumentFiles(files) {
@@ -2167,11 +2231,9 @@ async function handleDocumentFiles(files) {
       let pageCount = null;
 
       if (ext === "pdf") {
-        if (!window.pdfjsLib) {
-          throw new Error("PDF parser library not loaded.");
-        }
+        const pdfjs = await loadVendorLibrary("pdfjsLib");
         const arrayBuffer = await file.arrayBuffer();
-        const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+        const loadingTask = pdfjs.getDocument({ data: arrayBuffer });
         const pdf = await loadingTask.promise;
         pageCount = pdf.numPages;
         let pagesText = [];
@@ -2182,12 +2244,12 @@ async function handleDocumentFiles(files) {
           pagesText.push(`[Page ${i} of ${pdf.numPages}]\n${pageStr}`);
         }
         extractedText = pagesText.join("\n\n");
-      } else if (ext === "docx" || ext === "doc") {
-        if (!window.mammoth) {
-          throw new Error("DOCX parser library not loaded.");
-        }
+      } else if (ext === "doc") {
+        throw new Error("Legacy .doc files are not supported. Save the file as .docx or PDF and try again.");
+      } else if (ext === "docx") {
+        const mammothLib = await loadVendorLibrary("mammoth");
         const arrayBuffer = await file.arrayBuffer();
-        const result = await mammoth.extractRawText({ arrayBuffer });
+        const result = await mammothLib.extractRawText({ arrayBuffer });
         extractedText = result.value;
       } else {
         // Plain text, Markdown, CSV, JSON, code files (.js, .py, .ts, etc.)
@@ -3002,8 +3064,8 @@ async function handleSkillFileInput(file) {
     let instructions = "";
 
     if (file.name.endsWith(".zip")) {
-      if (!window.JSZip) throw new Error("JSZip library not loaded");
-      const zip = await JSZip.loadAsync(file);
+      const JSZipLib = await loadVendorLibrary("JSZip");
+      const zip = await JSZipLib.loadAsync(file);
       let skillFile = zip.file("SKILL.md") || zip.file("skill.md");
       if (!skillFile) {
         // Find any .md file

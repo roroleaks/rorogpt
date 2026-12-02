@@ -35,24 +35,22 @@
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 
   <!-- Highlight.js for Syntax Highlighting -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/tokyo-night-dark.min.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/tokyo-night-dark.min.css" integrity="sha384-6PRNB60loRkq5oYgj0ETV33K0YsTUlab8qtfTGXhRgW5Nz1IpzS2zwj6UmlJEnyV" crossorigin="anonymous">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
 
   <!-- Marked for Markdown Parsing -->
-  <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+" crossorigin="anonymous"></script>
 
   <!-- DOMPurify for Safe Markdown & HTML Sanitization (Pinned v3.1.6) -->
   <script src="/purify.min.js"></script>
-  <script>window.DOMPurify || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js" integrity="sha512-jB0PyjScPZJSaoRsWidy874s6wp1S220V08ocYv8zkbpY9/C8/dD21uYm+O0l2u2f65Yp8WwE8l3e1/40c6/4g==" crossorigin="anonymous"><\/script>')</script>
+  <script>window.DOMPurify || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js" integrity="sha384-+VfUPEb0PdtChMwmBcBmykRMDd+v6D/oFmB3rZM/puCMDYcIvF968OimRh4KQY9a" crossorigin="anonymous"><\/script>')</script>
 
   <!-- KaTeX for Math rendering -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" integrity="sha384-n8MVd4RsNIU0tAv4ct0nTaAbDJwPJzDEaqSD1odI+WdtXRGWt2kTvGFasHpSy3SV" crossorigin="anonymous">
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" integrity="sha384-XjKyOOlGwcjNTAIQHIpgOno0Hl1YQqzUOEleOLALmuqehneUG+vnGctmUb0ZY0l8" crossorigin="anonymous"></script>
 
   <!-- Client-Side Document, Image & Skill Parsers (PDF.js, Mammoth DOCX, JSZip) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <!-- PDF.js (pdf.min.js), Mammoth (mammoth.browser.min.js) and JSZip (jszip.min.js) are loaded on demand with SRI by app.js (loadVendorLibrary) -->
 
   <!-- Main Style -->
   <link rel="stylesheet" href="/style.css">
@@ -174,7 +172,7 @@
             <!-- Quick Model Dropdown Menu -->
             <div class="model-dropdown-menu" id="modelDropdownMenu">
               <div class="dropdown-header">
-                <span>Select 100% Free AI Model</span>
+                <span>Select a Free AI Model</span>
                 <span class="free-pill">⚡ Ultra Fast</span>
               </div>
               <div class="dropdown-models-list" id="dropdownModelsList">
@@ -247,7 +245,7 @@
               </span>
               Welcome to <span class="gradient-text">RoroGPT</span>
             </h1>
-            <p class="welcome-subtitle">Classic GPT chat powered by 100% free high-speed AI.</p>
+            <p class="welcome-subtitle">Fast AI chat on free-tier and local models — no payments, ever.</p>
             
             <div class="active-badge-bar">
               <div class="active-pill">
@@ -583,7 +581,7 @@
           <div class="custom-model-box">
             <label class="form-label">Or enter any custom model ID (Groq / Gemini / Local Ollama):</label>
             <div class="custom-model-input-row">
-              <input type="text" id="customModelInput" placeholder="e.g. llama-3.3-70b-versatile or gemini-2.0-flash or ollama/llama3">
+              <input type="text" id="customModelInput" placeholder="e.g. gemini-3.6-flash, gpt-oss-120b or ollama/llama3">
               <button class="btn btn-primary" id="applyCustomModelBtn">Apply Model</button>
             </div>
           </div>

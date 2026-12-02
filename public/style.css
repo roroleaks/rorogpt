@@ -4307,3 +4307,18 @@ body.modal-open {
 .footer-disclaimer {
   color: var(--text-muted);
 }
+
+/* Keep the model picker scannable: clamp long descriptions to two lines (full text stays in the Models modal) */
+.model-option-item .option-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.model-dropdown-menu .dropdown-models-list,
+#dropdownModelsList {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

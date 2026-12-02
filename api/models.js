@@ -110,59 +110,77 @@ export const FREE_MODELS_BY_PROVIDER = {
       infoUrl: "https://console.groq.com/keys"
     }
   ],
+  // Verified 2026-12-02 against Google's pricing page: each model below is "Free of charge" on the
+  // Gemini API Free Tier. Gemini 4 Carbon/Neon/Argon are NOT on the free tier and must not be added.
+  // Retired: gemini-2.0-flash (shut down 2026-06-01), gemini-2.5-flash (shut down 2026-12-01).
   gemini: [
     {
-      id: "gemini-2.5-flash",
-      name: "Gemini 2.5 Flash (Google)",
+      id: "gemini-3.8-flash",
+      name: "Gemini 3.8 Flash (Google)",
       provider: "gemini",
-      speed: "⚡ Sub-second (~0.6s)",
-      badge: "Flagship 1M Multimodal",
+      speed: "⚡ Fast",
+      badge: "Flagship Free Flash",
       color: "#10b981",
       icon: "⚡",
       context: "1M",
       supportsVision: true,
-      description: "Google's flagship multimodal model with adaptive thinking and 1M context. Free on Google AI Studio where eligible.",
+      description: "Google's most capable Flash model, free on Google AI Studio's free tier where eligible. Note: on Google's free tier, prompts may be used to improve Google's products.",
       infoUrl: "https://aistudio.google.com/apikey"
     },
     {
-      id: "gemini-2.0-flash",
-      name: "Gemini 2.0 Flash (Google)",
+      id: "gemini-3.6-flash",
+      name: "Gemini 3.6 Flash (Google)",
       provider: "gemini",
-      speed: "⚡ Sub-second (~0.7s)",
-      badge: "★ Stable 1M Multimodal",
+      speed: "⚡ Fast",
+      badge: "★ Stable Multimodal",
       color: "#06b6d4",
       icon: "✨",
       context: "1M",
       supportsVision: true,
-      description: "Google's stable multimodal model with 1M context. Free on Google AI Studio where eligible (Gemini 1.5 Flash was retired Sept 2025).",
+      description: "Stable multimodal Flash model, free on Google AI Studio's free tier where eligible (official replacement for the retired Gemini 2.0 Flash). Free-tier prompts may be used to improve Google's products.",
+      infoUrl: "https://aistudio.google.com/apikey"
+    },
+    {
+      id: "gemini-3.5-flash-lite",
+      name: "Gemini 3.5 Flash-Lite (Google)",
+      provider: "gemini",
+      speed: "⚡ Ultra-Fast",
+      badge: "Lite • Vision",
+      color: "#3b82f6",
+      icon: "👁️",
+      context: "1M",
+      supportsVision: true,
+      description: "Lightweight, fast model with text and image input, free on Google AI Studio's free tier where eligible (official replacement for the retired Gemini 2.5 Flash).",
       infoUrl: "https://aistudio.google.com/apikey"
     }
   ],
+  // Verified 2026-12-02 against Cerebras docs: the only Shared Inference models, both on the Free Trial tier.
+  // Retired: llama3.1-70b (deprecated 2025-01), llama3.1-8b (2026-05), qwen-3-32b (2026-02).
   cerebras: [
     {
-      id: "llama3.1-70b",
-      name: "Llama 3.1 70B (Cerebras)",
+      id: "gpt-oss-120b",
+      name: "GPT OSS 120B (Cerebras)",
       provider: "cerebras",
-      speed: "⚡ 1800+ tok/s (~0.2s)",
-      badge: "Fast 70B",
+      speed: "🚀 ~3000 tok/s",
+      badge: "Fast 120B",
       color: "#8b5cf6",
       icon: "⚡",
-      context: "128K",
+      context: "64K",
       supportsVision: false,
-      description: "Meta Llama 3.1 70B running on Cerebras CS-3. Available on Cerebras Cloud free tier where eligible.",
+      description: "OpenAI's open-weight 120B reasoning model on Cerebras wafer-scale hardware. Available on the Cerebras free trial tier (65K context on free) subject to Cerebras rate limits.",
       infoUrl: "https://cloud.cerebras.ai"
     },
     {
-      id: "qwen3.8-27b",
+      id: "qwen-3.8-27b",
       name: "Qwen 3.8 27B (Cerebras)",
       provider: "cerebras",
-      speed: "🚀 2000+ tok/s (~0.2s)",
+      speed: "🚀 ~1850 tok/s",
       badge: "Ultra-Fast 27B",
       color: "#14b8a6",
       icon: "🚀",
-      context: "128K",
+      context: "64K",
       supportsVision: false,
-      description: "Alibaba Qwen 3.8 27B on Cerebras CS-3 (recommended migration target for retired llama3.3-70b and gemma-4-31b). Available on Cerebras Cloud free tier.",
+      description: "Alibaba Qwen 3.8 27B on Cerebras. Available on the Cerebras free trial tier (64K context on free) subject to Cerebras rate limits.",
       infoUrl: "https://cloud.cerebras.ai"
     }
   ],

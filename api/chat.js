@@ -107,7 +107,7 @@ function formatMessagesForProvider(rawMessages, sysPrompt, supportsVision) {
           }
         }
         if (hasImage) {
-          textParts.push("\n[Note: An image was attached, but the active model is text-only. Switch to gemini-2.5-flash, gemini-2.0-flash, ollama/llama3.2-vision, or ollama/llava to inspect images.]");
+          textParts.push("\n[Note: An image was attached, but the active model is text-only. Switch to an image-capable model (Gemini 3.8 Flash, 3.6 Flash or 3.5 Flash-Lite, or local Ollama llama3.2-vision / llava) to inspect images.]");
         }
         formatted.push({
           role: msg.role,
