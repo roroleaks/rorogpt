@@ -244,7 +244,7 @@ export function checkAuth(req, res) {
   // A request only counts as "self-funded" when it carries a plausibly formatted provider key.
   // /api/chat then uses that key exclusively (never the server's), so a fake key cannot spend
   // the operator's quota.
-  const looksLikeProviderKey = (k) => typeof k === "string" && /^(gsk_|AIza|csk-)[A-Za-z0-9_\-]{11,}$/.test(k.trim());
+  const looksLikeProviderKey = (k) => typeof k === "string" && /^(gsk_|AIza)[A-Za-z0-9_\-]{11,}$/.test(k.trim());
   const hasClientKey =
     looksLikeProviderKey(req.body && typeof req.body === "object" ? req.body.apiKey : "") ||
     looksLikeProviderKey(req.headers["x-provider-key"]);
@@ -294,7 +294,7 @@ function getSessionSecret() {
   const explicit = (process.env.APP_SESSION_SECRET || "").trim();
   if (explicit) return explicit;
   // Derive a stable server-only secret from server credentials (never sent anywhere).
-  const material = [process.env.GROQ_API_KEY, process.env.GEMINI_API_KEY, process.env.CEREBRAS_API_KEY, process.env.APP_API_TOKEN]
+  const material = [process.env.GROQ_API_KEY, process.env.GEMINI_API_KEY, process.env.APP_API_TOKEN]
     .filter(Boolean).join("|");
   return crypto.createHash("sha256").update("rorogpt-session-v1|" + (material || "dev-only-secret")).digest("hex");
 }

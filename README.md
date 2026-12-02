@@ -1,6 +1,6 @@
 # RoroGPT
 
-> **A vibrant, colorful, and 100% free AI chat web application powered by ultra-fast free models (Groq LPUs, Google Gemini, Cerebras, and Local Ollama). Designed for seamless deployment on Vercel with local PC chat storage.**
+> **A vibrant, colorful, and 100% free AI chat web application powered by ultra-fast free models (Groq LPUs, Google Gemini, and Local Ollama). Designed for seamless deployment on Vercel with local PC chat storage.**
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/roroleaks/rorogpt)
 [![GitHub Repo](https://img.shields.io/badge/GitHub-roroleaks%2Frorogpt-blue?logo=github)](https://github.com/roroleaks/rorogpt)
@@ -16,7 +16,7 @@
 
 RoroGPT is strictly designed for **free AI access with zero paid credits, zero purchases, and no billing requirement**. OpenRouter and all paid-only services are completely unsupported.
 
-RoroGPT supports four distinct free-access options:
+RoroGPT supports three free-access options:
 
 ### 1. ⚡ Groq Cloud (Developer Free Tier • Ultra-Fast)
 - **Status**: Available on Groq's developer free tier where eligible (subject to Groq terms and rate limits).
@@ -38,14 +38,8 @@ RoroGPT supports four distinct free-access options:
   - Only models Google lists as **"Free of charge"** on the Free Tier are included. Gemini 4 Carbon/Neon/Argon are paid-only and excluded. On Google's free tier, prompts may be used to improve Google's products.
 - **Get Free Key**: [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
 
-### 3. 🚀 Cerebras Cloud (Developer Free Tier)
-- **Status**: Available on Cerebras Cloud free tier where eligible (subject to Cerebras rate limits and terms).
-- **Performance**: ~1850–3000 tokens/second inference on wafer-scale hardware.
-- **Models**:
-  - `gpt-oss-120b`: OpenAI's open-weight 120B reasoning model (~3000 tok/s, 65K context on the free trial tier).
-  - `qwen-3.8-27b`: Alibaba Qwen 3.8 27B (~1850 tok/s, 64K context on the free trial tier).
-  - These are the only Cerebras Shared Inference models as of Dec 2026 (`llama3.1-70b` is deprecated).
-- **Get Free Key**: [cloud.cerebras.ai](https://cloud.cerebras.ai).
+### ❌ Cerebras Cloud — removed
+- Cerebras now asks for a **default payment card** at sign-up, which breaks RoroGPT's no-card, no-paid-credit policy, so it is no longer supported. Requests for Cerebras models are refused with an explanation, and saved selections move to the equivalent free Groq models (`openai/gpt-oss-120b`, `qwen/qwen3.8-27b`).
 
 ### 4. 💻 Local Ollama (100% Offline & Private)
 - **Status**: Completely free and runs locally on your PC hardware.
@@ -58,14 +52,14 @@ RoroGPT supports four distinct free-access options:
 
 > **Availability on a deployment**: `/api/models` reports each model as `ready`, `needs-key` (no server key for that provider — users can add their own free key in Settings) or `local-only`. The model picker shows this honestly instead of offering models that cannot answer.
 
-> **Note on Free Tiers**: Third-party cloud free tiers (Groq, Gemini, Cerebras) are governed by their respective providers' usage quotas, regional eligibility, and terms of service. Local Ollama operates entirely on your hardware with zero API keys or limits.
+> **Note on Free Tiers**: Third-party cloud free tiers (Groq, Gemini) are governed by their respective providers' usage quotas, regional eligibility, and terms of service. Local Ollama operates entirely on your hardware with zero API keys or limits.
 
 ---
 
 ## 💾 Where Your Chats Live
 
 - **Browser by default**: Conversations are stored in your browser (localStorage, images in IndexedDB). RoroGPT's server has no database and does not store conversations.
-- **Processed by your chosen provider**: Each message is sent to the AI provider you select (Groq, Google, Cerebras) and handled under that provider's terms. Only local Ollama keeps messages on your machine.
+- **Processed by your chosen provider**: Each message is sent to the AI provider you select (Groq, Google) and handled under that provider's terms. Only local Ollama keeps messages on your machine.
 - **Native PC Folder Sync**: Pick any folder on your computer (e.g. `Documents/RoroGPT_Chats`) using the browser's native File System Access API.
 - **Dual Auto-Save**: Conversations are automatically written directly to your PC hard drive as:
   1. **`.md` (Markdown)**: Beautiful, readable format with user/bot sections and timestamps.
@@ -95,7 +89,7 @@ npm start
 Open **[http://localhost:3000](http://localhost:3000)** in your browser!
 
 ### 2. Add Your Free API Keys (server-side)
-- Copy `.env.example` to `.env` and set any of `GROQ_API_KEY` (`gsk_...`), `GEMINI_API_KEY` (`AIza...`), `CEREBRAS_API_KEY` (`csk-...`).
+- Copy `.env.example` to `.env` and set any of `GROQ_API_KEY` (`gsk_...`), `GEMINI_API_KEY` (`AIza...` or the newer `AQ.` format).
 - On Vercel, add the same names under **Project → Settings → Environment Variables** and redeploy.
 - Keys stay on the server and are never sent to the browser. Providers without a key are shown as *"Not enabled on this site"*.
 - **Free-tier note:** use keys from accounts **without billing enabled** so usage stays on the providers' free tiers.
@@ -176,7 +170,7 @@ npm test
 - **Offline & Deterministic Execution**: Binds native test servers to dynamic ephemeral ports (port 0) and uses a local mock upstream chat provider. No real Groq, Gemini, Cerebras, or Ollama services are contacted.
 - **Upstream Chat Provider Mocking & SSE**: Tests multi-chunk OpenAI-compatible SSE streaming, reasoning deltas (`delta.reasoning` / `delta.reasoning_content`), normal content deltas, `[DONE]` termination, provider errors (JSON and plain-text), final partial chunks without trailing newlines, and client-side cancellation.
 - **Native Server & Routing Integrity**: Verifies `GET /`, MIME types for static assets (`.html`, `.css`, `.js`, `.svg`, `.jpg`), SPA route fallback, 404 behavior on missing static files, unsupported HTTP method errors (405), malformed request body handling, and 2 MB request-body limits (413).
-- **Free-Only Catalog & Provider Policy**: Validates that only approved free-tier providers (`groq`, `gemini`, `cerebras`, `ollama`) are advertised. Rejects OpenRouter, `:free` suffixes, and uncataloged models. Ensures all model notices carry terms and quota caveats.
+- **Free-Only Catalog & Provider Policy**: Validates that only approved free-tier providers (`groq`, `gemini`, `ollama`) are advertised. Rejects OpenRouter, `:free` suffixes, and uncataloged models. Ensures all model notices carry terms and quota caveats.
 - **Lexical & Local Semantic Vector Embeddings**: Validates `free-lexical-vector` / `free-fast-vector` (256-dim hashed words + trigrams) and `free-multilingual-ngram` (512-dim character 2–4-grams, Unicode-aware incl. Arabic) local vector generation — these are *lexical* (word/character overlap), not semantic, plus local Ollama semantic embeddings (`free-ollama-embed`), batch arrays, null/empty/mixed-type input rejection (HTTP 400), and crash-resilient error recovery.
 - **SSRF & DNS-Rebinding Hardening**: Tests manual redirect tracking (5 hops), redirect loop prevention, and socket peer validation blocking localhost, private subnets (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), IPv6 loopback (`[::1]`), and cloud metadata (`169.254.169.254`).
 - **Client-Side Markdown & XSS Defense**: Verifies DOMPurify sanitization stripping executable scripts, malicious event handlers (`onerror`, `onload`), dangerous URI schemes (`javascript:`, `vbscript:`, `data:`), KaTeX formula safety, and safe link formatting.
@@ -198,7 +192,7 @@ To validate real upstream cloud streaming against live free-tier providers using
 RUN_LIVE_TESTS=1 npm run test:live
 ```
 
-> **Notice on Live Tests**: Live tests require an explicit `RUN_LIVE_TESTS=1` flag and a configured `GROQ_API_KEY`, `GEMINI_API_KEY`, or `CEREBRAS_API_KEY`. Live tests consume provider free-tier quota and may be rate-limited or unavailable if quotas are exhausted. Live tests never run during standard CI or `npm test`.
+> **Notice on Live Tests**: Live tests require an explicit `RUN_LIVE_TESTS=1` flag and a configured `GROQ_API_KEY` or `GEMINI_API_KEY`. Live tests consume provider free-tier quota and may be rate-limited or unavailable if quotas are exhausted. Live tests never run during standard CI or `npm test`.
 
 ---
 

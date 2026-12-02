@@ -126,7 +126,7 @@ async function runTests() {
   const inferProviderFn = new Function(`${fnMatch[0]}; return inferProvider;`)();
   assert(inferProviderFn("gemini-3.6-flash") === "gemini", "inferProvider: maps gemini-3.6-flash to gemini");
   assert(inferProviderFn("gemini-1.5-pro") === "gemini", "inferProvider: maps gemini-1.5-pro to gemini");
-  assert(inferProviderFn("cerebras/gpt-oss-120b") === "cerebras", "inferProvider: maps cerebras/* to cerebras");
+  assert(inferProviderFn("cerebras/gpt-oss-120b") !== "cerebras", "inferProvider: never resolves to the retired Cerebras provider (requires a payment card)");
   assert(inferProviderFn("ollama/llama3.2") === "ollama", "inferProvider: maps ollama/* to ollama");
   assert(inferProviderFn("qwen/qwen3.8-27b") === "groq", "inferProvider: maps Groq model to groq");
   assert(inferProviderFn("meta-llama/llama-3.1-70b") === "groq", "inferProvider: maps Groq llama model to groq");
@@ -196,10 +196,9 @@ async function runTests() {
     const hasGemini25 = data.models.some(m => m.id === "gemini-3.8-flash" && m.provider === "gemini");
     assert(hasGemini25, "100% Free Google flagship model 'gemini-3.8-flash' is present");
 
-    const hasCerebras = data.models.some(m => m.id === "gpt-oss-120b" && m.provider === "cerebras");
-    const hasCerebrasQwen = data.models.some(m => m.id === "qwen-3.8-27b" && m.provider === "cerebras");
-    assert(hasCerebras, "100% Free Cerebras model 'gpt-oss-120b' is present");
-    assert(hasCerebrasQwen, "100% Free Cerebras model 'qwen-3.8-27b' (migration target for deprecated llama3.3-70b / gemma-4-31b) is present");
+    // Cerebras Cloud requires a payment card at sign-up -> removed under the free-only policy
+    assert(!data.models.some(m => m.provider === "cerebras"), "No Cerebras models offered (Cerebras requires a payment card at sign-up)");
+    assert(!(data.providers || []).some(p => p.id === "cerebras"), "Cerebras is not listed as a provider");
 
     const hasLocal = data.models.some(m => m.provider === "ollama" || m.provider === "local");
     assert(hasLocal, "100% Free Local Ollama offline models are present");
@@ -1765,7 +1764,7 @@ async function runTests() {
     assert(capturedGeminiCall.url === "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "Fix 6: Case 5 - Gemini request routes strictly to Google AI Studio OpenAI endpoint");
     assert(capturedGeminiCall.opts.headers.Authorization === "Bearer AIzaSyTestValidGeminiKey", "Fix 6: Case 5 - Gemini request sends Authorization: Bearer AIza...");
 
-    // 12.6 Case 6: Cerebras requests route strictly to Cerebras's official endpoint
+    // 12.6 Case 6: Cerebras (retired: requires a payment card) is refused and never contacted
     let capturedCerebrasCall = null;
     globalThis.fetch = async (url, opts) => {
       capturedCerebrasCall = { url, opts };
@@ -1782,9 +1781,8 @@ async function runTests() {
       messages: [{ role: "user", content: "hi" }]
     });
     await chatHandler(cerebrasReq.req, cerebrasReq.res);
-    assert(capturedCerebrasCall !== null, "Fix 6: Case 6 - Cerebras upstream fetch was initiated");
-    assert(capturedCerebrasCall.url === "https://api.cerebras.ai/v1/chat/completions", "Fix 6: Case 6 - Cerebras request routes strictly to https://api.cerebras.ai/v1/chat/completions");
-    assert(capturedCerebrasCall.opts.headers.Authorization === "Bearer csk-testvalidcerebraskey", "Fix 6: Case 6 - Cerebras request sends Authorization: Bearer csk-...");
+    assert(capturedCerebrasCall === null, "Fix 6: Case 6 - Cerebras request is never sent upstream (provider retired: requires a payment card)");
+    assert(cerebrasReq.res.getStatus() === 400 && /payment card/.test(cerebrasReq.res.getData()?.error || ""), "Fix 6: Case 6 - Cerebras request refused with a clear free-only explanation");
 
     // 12.7 Case 7: Local Ollama requests route strictly to local loopback (or configured local host) with zero API keys
     let capturedOllamaCall = null;
@@ -1956,8 +1954,8 @@ async function runTests() {
     const catalog = modelsMock.res.getData();
     assert(Array.isArray(catalog?.providers), "Fix 6: Case 15 - providers array returned in /api/models");
     const catalogProviderIds = catalog.providers.map(p => p.id);
-    assert(catalogProviderIds.length === 4, "Fix 6: Case 15 - Exactly 4 providers returned");
-    assert(["groq", "gemini", "cerebras", "ollama"].every(p => catalogProviderIds.includes(p)), "Fix 6: Case 15 - Approved providers match groq, gemini, cerebras, ollama");
+    assert(catalogProviderIds.length === 3, "Fix 6: Case 15 - Exactly 3 providers returned");
+    assert(["groq", "gemini", "ollama"].every(p => catalogProviderIds.includes(p)) && !catalogProviderIds.includes("cerebras"), "Fix 6: Case 15 - Approved providers match groq, gemini, ollama (Cerebras retired: requires a payment card)");
     assert(catalog.providers.every(p => typeof p.freeTierNotice === "string" && p.freeTierNotice.length > 10), "Fix 6: Case 15 - Every provider includes a qualified freeTierNotice");
     assert(catalog.models.every(m => ["groq", "gemini", "cerebras", "ollama"].includes(m.provider)), "Fix 6: Case 15 - Every model belongs strictly to an approved free provider");
 
@@ -3037,12 +3035,12 @@ async function runTests() {
     const modelsJson = await modelsRes.json();
     assert(modelsJson.success === true, "Fix 9: Models - GET /api/models returned success: true");
 
-    const approvedProviders = ["groq", "gemini", "cerebras", "ollama"];
+    const approvedProviders = ["groq", "gemini", "ollama"];
     const returnedProviderIds = modelsJson.providers.map(p => p.id);
     assert(
-      returnedProviderIds.length === 4 &&
+      returnedProviderIds.length === 3 &&
       returnedProviderIds.every(id => approvedProviders.includes(id)),
-      "Fix 9: Models - Advertised providers strictly match approved free-only list (groq, gemini, cerebras, ollama)"
+      "Fix 9: Models - Advertised providers strictly match approved free-only list (groq, gemini, ollama)"
     );
 
     // 15.2.2 Every advertised model has valid provider metadata
@@ -5154,7 +5152,7 @@ async function runTests() {
     assert(modelsRes.status === 200, "Catalog Freshness: GET /api/models returns HTTP 200");
     const modelsData = await modelsRes.json();
     assert(modelsData.success === true && Array.isArray(modelsData.models), "Catalog Freshness: Models array returned");
-    assert(modelsData.models.length === 13, `Catalog Freshness: Exactly 13 models in curated catalog (found ${modelsData.models.length})`);
+    assert(modelsData.models.length === 11, `Catalog Freshness: Exactly 11 models in curated catalog (found ${modelsData.models.length})`);
 
     // 1. No model ID in served payload appears in DEPRECATED_IDS
     for (const m of modelsData.models) {
@@ -5181,7 +5179,7 @@ async function runTests() {
       assert(isApproved, `Catalog Freshness: Model '${m.id}' provider '${m.provider}' is approved`);
     }
 
-    assert(true, "Catalog Freshness: All 13 models verified fresh, current, and active");
+    assert(true, "Catalog Freshness: All 11 models verified fresh, current, and active");
   } catch (err) {
     assert(false, `Test Suite 22 failed with error: ${err.message}\n${err.stack}`);
   }
@@ -5341,7 +5339,7 @@ async function runTests() {
       const mm = mk({}, {}, "GET"); await modelsH(mm.req, mm.res);
       const byId = Object.fromEntries(mm.res.getData().models.map(m => [m.id, m.availability]));
       assert(byId["openai/gpt-oss-20b"] === "ready", "Audit 23.9: Groq model with server key reported 'ready'");
-      assert(byId["gemini-3.8-flash"] === "needs-key" && byId["qwen-3.8-27b"] === "needs-key", "Audit 23.9: Gemini/Cerebras without server keys reported 'needs-key'");
+      assert(byId["gemini-3.8-flash"] === "needs-key" && byId["gemini-3.5-flash-lite"] === "needs-key", "Audit 23.9: Gemini without a server key reported 'needs-key'");
       assert(byId["ollama/llama3"] === "local-only", "Audit 23.9: Ollama on hosted deployment reported 'local-only'");
       delete process.env.VERCEL;
 
@@ -5354,10 +5352,10 @@ async function runTests() {
       const ids = catalogNow.map(m => m.id);
       assert(!ids.some(id => /^gemini-4-(carbon|neon|argon)$/.test(id)), "Audit 23.12: Paid-only Gemini 4 Carbon/Neon/Argon are never in the catalog");
       assert(!ids.includes("gemini-2.0-flash") && !ids.includes("gemini-2.5-flash") && !ids.includes("llama3.1-70b"), "Audit 23.12: Provider-retired models removed from catalog");
-      assert(ids.includes("qwen-3.8-27b") && !ids.includes("qwen3.8-27b"), "Audit 23.12: Cerebras Qwen uses the provider's exact ID 'qwen-3.8-27b'");
+      assert(!catalogNow.some(m => m.provider === "cerebras"), "Audit 23.12: Cerebras removed from the catalog (requires a payment card at sign-up)");
       assert(catalogNow.filter(m => m.provider === "gemini").every(m => m.supportsVision), "Audit 23.12: Catalogued Gemini models are image-capable");
       const appSrc12 = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8");
-      assert(/"gemini-2\.0-flash": "gemini-3\.6-flash"/.test(appSrc12) && /"qwen3\.8-27b": "qwen-3\.8-27b"/.test(appSrc12), "Audit 23.12: Saved browser settings migrate retired IDs to official replacements");
+      assert(/"gemini-2\.0-flash": "gemini-3\.6-flash"/.test(appSrc12) && /"cerebras\/gpt-oss-120b": "openai\/gpt-oss-120b"/.test(appSrc12), "Audit 23.12: Saved browser settings migrate retired IDs to official replacements");
       const html12 = fs.readFileSync(path.join(__dirname, "public/index.html"), "utf8");
       assert(!html12.includes("sha512-jB0PyjScPZ"), "Audit 23.12: Broken DOMPurify fallback integrity hash replaced");
 

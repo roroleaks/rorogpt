@@ -1,6 +1,6 @@
 /**
  * 🌈 ROROGPT - Modern, Colorful Free AI Chat Web App
- * Powered by 100% Free AI Models (Groq, Gemini, Cerebras, Local Ollama) & Vercel
+ * Powered by free-tier & local AI models (Groq, Gemini, Local Ollama) & Vercel
  */
 
 // Default Configuration: Free-Tier Provider Model by Default (Groq Qwen 3.8 27B)
@@ -12,10 +12,14 @@ const DEFAULT_EMBEDDING_MODEL = "free-fast-vector";
 const RETIRED_MODEL_REPLACEMENTS = {
   "gemini-2.0-flash": "gemini-3.6-flash",       // Google shut down 2026-06-01
   "gemini-2.5-flash": "gemini-3.5-flash-lite",  // Google shut down 2026-12-01
-  "llama3.1-70b": "gpt-oss-120b",               // Cerebras deprecated
-  "cerebras/llama3.1-70b": "gpt-oss-120b",
-  "qwen3.8-27b": "qwen-3.8-27b",                // corrected Cerebras model ID
-  "cerebras/qwen3.8-27b": "qwen-3.8-27b"
+  // Cerebras removed (now requires a payment card): move to the equivalent free Groq models
+  "llama3.1-70b": "openai/gpt-oss-120b",
+  "cerebras/llama3.1-70b": "openai/gpt-oss-120b",
+  "gpt-oss-120b": "openai/gpt-oss-120b",
+  "cerebras/gpt-oss-120b": "openai/gpt-oss-120b",
+  "qwen3.8-27b": "qwen/qwen3.8-27b",
+  "cerebras/qwen3.8-27b": "qwen/qwen3.8-27b",
+  "qwen-3.8-27b": "qwen/qwen3.8-27b"
 };
 
 let initialModel = localStorage.getItem("roro_active_model");
@@ -33,14 +37,14 @@ if (
   initialModel.includes(":free") ||
   initialModel.includes("openrouter") ||
   initialModel.includes("meta-llama/") ||
-  ((initialModel.startsWith("gemini-") || initialModel.startsWith("cerebras/")) && !savedApiKey)
+  initialModel.startsWith("cerebras/")
 ) {
   initialModel = DEFAULT_CHAT_MODEL;
   localStorage.setItem("roro_active_model", DEFAULT_CHAT_MODEL);
 }
 
 let initialProvider = localStorage.getItem("roro_active_provider") || inferProvider(initialModel);
-if (initialProvider === "openrouter" || initialProvider === "local" || (!savedApiKey && (initialProvider === "gemini" || initialProvider === "cerebras"))) {
+if (initialProvider === "openrouter" || initialProvider === "local" || initialProvider === "cerebras") {
   initialProvider = inferProvider(initialModel);
   localStorage.setItem("roro_active_provider", initialProvider);
 }
@@ -402,14 +406,12 @@ function isSafeCssColor(color) {
 function inferProvider(modelId) {
   if (!modelId) return "groq";
   if (modelId.startsWith("ollama/")) return "ollama";
-  if (modelId.startsWith("cerebras/")) return "cerebras";
   if (modelId.startsWith("gemini-")) return "gemini";
-  // Catalog is the source of truth (e.g. Cerebras "gpt-oss-120b" vs Groq "openai/gpt-oss-120b")
+  // Catalog is the source of truth
   try {
     const entry = (typeof state !== "undefined" && Array.isArray(state.models)) ? state.models.find(m => m.id === modelId) : null;
     if (entry && entry.provider) return entry.provider;
   } catch {}
-  if (modelId === "gpt-oss-120b" || modelId === "qwen-3.8-27b") return "cerebras";
   return "groq";
 }
 
@@ -880,7 +882,7 @@ async function fetchModels() {
     }
     updateApiKeyBadge(data.hasServerKey);
   } catch {
-    // Fallback model list (Free-tier models: Groq, Gemini, Cerebras, Ollama)
+    // Fallback model list (Free-tier models: Groq, Gemini, Ollama)
     state.models = [
       {
         id: "qwen/qwen3.8-27b",
@@ -902,16 +904,6 @@ async function fetchModels() {
         icon: "✨",
         supportsVision: true,
         description: "Multimodal model on Google AI Studio's free tier."
-      },
-      {
-        id: "gpt-oss-120b",
-        name: "GPT OSS 120B (Cerebras)",
-        provider: "cerebras",
-        speed: "🚀 ~3000 tok/s",
-        badge: "Speed King",
-        color: "#8b5cf6",
-        icon: "⚡",
-        description: "GPT OSS 120B on Cerebras. Available on the Cerebras free trial tier."
       },
       {
         id: "ollama/llama3.2-vision",
@@ -967,7 +959,7 @@ function updateApiKeyBadge(hasServerKey) {
   if (k.startsWith("sk-or-")) {
     dot.className = "status-dot";
     text.textContent = "⚠️ OpenRouter Unsupported";
-    DOM.apiKeyStatusBadge.title = "OpenRouter is not supported. Use Groq (gsk_), Gemini (AIza), Cerebras (csk-), or Local Ollama.";
+    DOM.apiKeyStatusBadge.title = "OpenRouter is not supported. Use Groq (gsk_), Gemini (AIza), or Local Ollama.";
   } else if (k.startsWith("gsk_")) {
     dot.className = "status-dot active";
     text.textContent = "⚡ Groq Free Key Active";
@@ -976,10 +968,6 @@ function updateApiKeyBadge(hasServerKey) {
     dot.className = "status-dot active";
     text.textContent = "🌟 Gemini Free Key Active";
     DOM.apiKeyStatusBadge.title = "Connected to Google AI Studio Free Tier";
-  } else if (k.startsWith("csk-")) {
-    dot.className = "status-dot active";
-    text.textContent = "⚡ Cerebras Key Active";
-    DOM.apiKeyStatusBadge.title = "Connected to Cerebras Cloud Free Tier";
   } else if (state.activeProvider === "ollama" || (state.activeModel && state.activeModel.startsWith("ollama/"))) {
     dot.className = "status-dot active";
     text.textContent = "💻 Local Ollama (Offline)";
@@ -1008,7 +996,6 @@ function selectModel(modelId, provider) {
     if (typeof inferProvider === "function") return inferProvider(id);
     if (!id) return "groq";
     if (id.startsWith("ollama/")) return "ollama";
-    if (id.startsWith("cerebras/")) return "cerebras";
     if (id.startsWith("gemini-")) return "gemini";
     return "groq";
   };
@@ -1043,7 +1030,7 @@ function selectModel(modelId, provider) {
 
   const avail = getModelAvailability(modelObj);
   if (avail === "needs-key") {
-    showToast(`${modelObj.name || modelId} is not enabled on this site yet (the server has no ${resolvedProvider === "gemini" ? "Gemini" : resolvedProvider === "cerebras" ? "Cerebras" : resolvedProvider} key). Please choose a Groq model.`, "warning");
+    showToast(`${modelObj.name || modelId} is not enabled on this site yet (the server has no ${resolvedProvider === "gemini" ? "Gemini" : resolvedProvider} key). Please choose a Groq model.`, "warning");
   } else if (avail === "local-only") {
     showToast(`${modelObj.name || modelId} runs on Ollama on your own computer. It only works when you run RoroGPT locally (npm start); the hosted site cannot reach your PC.`, "warning");
   } else if (avail === "not-installed") {
@@ -1060,7 +1047,6 @@ function userKeyForProvider(provider) {
   if (!k) return "";
   if (provider === "groq" && k.startsWith("gsk_")) return k;
   if (provider === "gemini" && k.startsWith("AIza")) return k;
-  if (provider === "cerebras" && k.startsWith("csk-")) return k;
   return "";
 }
 
@@ -1096,7 +1082,7 @@ function isAllowedModel(modelId) {
 
   // 2. Fallback before catalog loads: check known free models or valid provider prefixes
   const defaultChatModel = typeof DEFAULT_CHAT_MODEL !== "undefined" ? DEFAULT_CHAT_MODEL : "qwen/qwen3.8-27b";
-  const knownPrefixes = ["groq/", "cerebras/", "ollama/", "gemini-", "qwen/", "meta-llama/"];
+  const knownPrefixes = ["groq/", "ollama/", "gemini-", "qwen/", "meta-llama/"];
   const knownModels = [
     defaultChatModel,
     "openai/gpt-oss-120b",
@@ -1119,7 +1105,6 @@ function updateActiveModelUI(modelId, provider) {
     if (typeof inferProvider === "function") return inferProvider(id);
     if (!id) return "groq";
     if (id.startsWith("ollama/")) return "ollama";
-    if (id.startsWith("cerebras/")) return "cerebras";
     if (id.startsWith("gemini-")) return "gemini";
     return "groq";
   };
@@ -1247,7 +1232,7 @@ function renderModelsUI() {
   if (hiddenHere.length > 0) {
     const note = document.createElement("div");
     note.className = "dropdown-hidden-note";
-    const providers = [...new Set(hiddenHere.map(m => m.provider === "ollama" ? "local Ollama" : m.provider === "gemini" ? "Gemini" : m.provider === "cerebras" ? "Cerebras" : m.provider))];
+    const providers = [...new Set(hiddenHere.map(m => m.provider === "ollama" ? "local Ollama" : m.provider === "gemini" ? "Gemini" : m.provider))];
     note.textContent = `${hiddenHere.length} more model${hiddenHere.length > 1 ? "s" : ""} (${providers.join(", ")}) ${hiddenHere.length > 1 ? "are" : "is"} not available on this site — see Advanced Models.`;
     DOM.dropdownModelsList.appendChild(note);
   }
@@ -3640,12 +3625,17 @@ async function migrateLegacyChats() {
 
     // 1. Normalize conversation-level model metadata (Current turn default selection)
     const defaultChatModel = typeof DEFAULT_CHAT_MODEL !== "undefined" ? DEFAULT_CHAT_MODEL : "qwen/qwen3.8-27b";
+    if (chat.model && typeof RETIRED_MODEL_REPLACEMENTS !== "undefined" && RETIRED_MODEL_REPLACEMENTS[chat.model]) {
+      chat.model = RETIRED_MODEL_REPLACEMENTS[chat.model];
+      chat.provider = inferProvider(chat.model);
+      modified = true;
+    }
     const hasUserKey = Boolean((localStorage.getItem("roro_api_key") || "").trim());
     if (
       !chat.model ||
       typeof chat.model !== "string" ||
       chat.model.includes(":free") ||
-      ((chat.model.startsWith("gemini-") || chat.model.startsWith("cerebras/")) && !hasUserKey)
+      chat.model.startsWith("cerebras/")
     ) {
       chat.model = defaultChatModel;
       chat.provider = inferProvider(defaultChatModel);
@@ -3791,7 +3781,7 @@ function loadChat(chatId) {
   const hasUserKey = Boolean(state.apiKey || (localStorage.getItem("roro_api_key") || "").trim());
   if (
     chat.model &&
-    ((chat.model.startsWith("gemini-") || chat.model.startsWith("cerebras/")) && !hasUserKey)
+    chat.model.startsWith("cerebras/")
   ) {
     chat.model = DEFAULT_CHAT_MODEL;
     chat.provider = inferProvider(DEFAULT_CHAT_MODEL);

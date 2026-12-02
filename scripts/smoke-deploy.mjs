@@ -63,6 +63,7 @@ try {
   const ready = (models?.models || []).filter(m => m.availability === "ready");
   check((models?.models || []).every(m => m.availability), "Every model reports availability");
   check(!(models?.models || []).some(m => /^gemini-4-(carbon|neon|argon)$|openrouter|:free/.test(m.id)), "No paid-only or OpenRouter models in catalog");
+  check(!(models?.models || []).some(m => m.provider === "cerebras"), "No card-required providers (Cerebras) in catalog");
 
   // 3. Security boundary
   const junk = await req("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "openai/gpt-oss-20b", apiKey: "x", messages: [{ role: "user", content: "hi" }] }) });

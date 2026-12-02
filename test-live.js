@@ -32,15 +32,11 @@ async function runLiveTests() {
     provider = "gemini";
     modelId = "gemini-3.6-flash";
     testKey = process.env.GEMINI_API_KEY;
-  } else if (process.env.CEREBRAS_API_KEY) {
-    provider = "cerebras";
-    modelId = "qwen-3.8-27b";
-    testKey = process.env.CEREBRAS_API_KEY;
   }
 
   if (!provider) {
     console.error("  ❌ Live smoke test failed: No provider API credentials configured in .env.");
-    console.error("  Please set GROQ_API_KEY, GEMINI_API_KEY, or CEREBRAS_API_KEY to test live endpoints.");
+    console.error("  Please set GROQ_API_KEY or GEMINI_API_KEY to test live endpoints.");
     process.exit(1);
   }
 

@@ -7,7 +7,13 @@ import { handleCors } from "./_security.js";
 // OpenRouter is completely removed.
 // ==========================================================
 
-export const SUPPORTED_PROVIDERS = ["groq", "gemini", "cerebras", "ollama"];
+export const SUPPORTED_PROVIDERS = ["groq", "gemini", "ollama"];
+
+// Providers removed because they no longer meet the free-only policy (checked 2026-12-02):
+// Cerebras Cloud now asks for a default payment card at sign-up.
+export const RETIRED_PROVIDERS = {
+  cerebras: "Cerebras Cloud was removed from RoroGPT because it now requires a payment card to sign up, which breaks the strict free-only policy (no cards, no paid credits)."
+};
 
 export const PROVIDER_CONFIGS = {
   groq: {
@@ -29,16 +35,6 @@ export const PROVIDER_CONFIGS = {
     keyUrl: "https://aistudio.google.com/apikey",
     requiresKey: true,
     freeTierNotice: "Available on Google AI Studio's free tier where eligible (subject to regional availability and quota policies)."
-  },
-  cerebras: {
-    id: "cerebras",
-    name: "Cerebras Cloud",
-    endpoint: "https://api.cerebras.ai/v1/chat/completions",
-    keyPrefix: "csk-",
-    envKeyName: "CEREBRAS_API_KEY",
-    keyUrl: "https://cloud.cerebras.ai",
-    requiresKey: true,
-    freeTierNotice: "Available on Cerebras Cloud free tier where eligible. Rate limits and terms are governed by Cerebras."
   },
   ollama: {
     id: "ollama",
@@ -154,36 +150,6 @@ export const FREE_MODELS_BY_PROVIDER = {
       infoUrl: "https://aistudio.google.com/apikey"
     }
   ],
-  // Verified 2026-12-02 against Cerebras docs: the only Shared Inference models, both on the Free Trial tier.
-  // Retired: llama3.1-70b (deprecated 2025-01), llama3.1-8b (2026-05), qwen-3-32b (2026-02).
-  cerebras: [
-    {
-      id: "gpt-oss-120b",
-      name: "GPT OSS 120B (Cerebras)",
-      provider: "cerebras",
-      speed: "🚀 ~3000 tok/s",
-      badge: "Fast 120B",
-      color: "#8b5cf6",
-      icon: "⚡",
-      context: "64K",
-      supportsVision: false,
-      description: "OpenAI's open-weight 120B reasoning model on Cerebras wafer-scale hardware. Available on the Cerebras free trial tier (65K context on free) subject to Cerebras rate limits.",
-      infoUrl: "https://cloud.cerebras.ai"
-    },
-    {
-      id: "qwen-3.8-27b",
-      name: "Qwen 3.8 27B (Cerebras)",
-      provider: "cerebras",
-      speed: "🚀 ~1850 tok/s",
-      badge: "Ultra-Fast 27B",
-      color: "#14b8a6",
-      icon: "🚀",
-      context: "64K",
-      supportsVision: false,
-      description: "Alibaba Qwen 3.8 27B on Cerebras. Available on the Cerebras free trial tier (64K context on free) subject to Cerebras rate limits.",
-      infoUrl: "https://cloud.cerebras.ai"
-    }
-  ],
   ollama: [
     {
       id: "ollama/llama3.2-vision",
@@ -243,7 +209,6 @@ export const FREE_MODELS_BY_PROVIDER = {
 export const ALL_MODELS = [
   ...FREE_MODELS_BY_PROVIDER.groq,
   ...FREE_MODELS_BY_PROVIDER.gemini,
-  ...FREE_MODELS_BY_PROVIDER.cerebras,
   ...FREE_MODELS_BY_PROVIDER.ollama
 ];
 
@@ -254,13 +219,6 @@ export function getModelById(modelId) {
   // Exact match from curated catalog
   const exact = ALL_MODELS.find(m => m.id === trimmed);
   if (exact) return exact;
-
-  // Cerebras prefix alias (e.g. cerebras/llama3.1-70b -> llama3.1-70b)
-  if (trimmed.startsWith("cerebras/")) {
-    const rawTag = trimmed.replace("cerebras/", "");
-    const baseMatch = ALL_MODELS.find(m => m.provider === "cerebras" && m.id === rawTag);
-    if (baseMatch) return { ...baseMatch, id: trimmed };
-  }
 
   // Local Ollama dynamic model support (e.g. ollama/mistral, ollama/llama3.2-vision or any local model installed by user)
   if (trimmed.startsWith("ollama/")) {
@@ -371,8 +329,7 @@ export default async function handler(req, res) {
   // Report honestly which models can actually answer on THIS deployment.
   const serverKeys = {
     groq: Boolean((process.env.GROQ_API_KEY || "").trim()),
-    gemini: Boolean((process.env.GEMINI_API_KEY || "").trim()),
-    cerebras: Boolean((process.env.CEREBRAS_API_KEY || "").trim())
+    gemini: Boolean((process.env.GEMINI_API_KEY || "").trim())
   };
   const isHosted = Boolean(process.env.VERCEL);
   const ollama = isHosted ? { reachable: false, models: [] } : await discoverOllamaModels();
@@ -409,8 +366,7 @@ export default async function handler(req, res) {
     success: true,
     hasServerKey: Boolean(
       process.env.GROQ_API_KEY ||
-      process.env.GEMINI_API_KEY ||
-      process.env.CEREBRAS_API_KEY
+      process.env.GEMINI_API_KEY
     ),
     defaultModel,
     providers: [
@@ -433,15 +389,6 @@ export default async function handler(req, res) {
         description: "Available on Google AI Studio's free tier where eligible (subject to regional quota limits)."
       },
       {
-        id: "cerebras",
-        name: "Cerebras Cloud (Free Tier)",
-        keyPrefix: "csk-",
-        keyUrl: "https://cloud.cerebras.ai",
-        requiresKey: true,
-        freeTierNotice: PROVIDER_CONFIGS.cerebras.freeTierNotice,
-        description: "Available on Cerebras Cloud free tier where eligible. Rate limits governed by Cerebras."
-      },
-      {
         id: "ollama",
         name: "Local Ollama (100% Offline & No Key)",
         keyPrefix: "",
@@ -454,7 +401,6 @@ export default async function handler(req, res) {
     providerStatus: {
       groq: { serverKey: serverKeys.groq },
       gemini: { serverKey: serverKeys.gemini },
-      cerebras: { serverKey: serverKeys.cerebras },
       ollama: { reachableFromServer: !isHosted && ollama.reachable, installed: ollama.models.map(m => m.name) }
     },
     models: [

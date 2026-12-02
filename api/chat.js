@@ -4,7 +4,8 @@ import {
   PROVIDER_CONFIGS,
   getModelById,
   getDefaultModel,
-  getOllamaCapabilities
+  getOllamaCapabilities,
+  RETIRED_PROVIDERS
 } from "./models.js";
 
 const GROQ_FALLBACK_MODEL = process.env.GROQ_FALLBACK_MODEL || "qwen/qwen3.8-27b";
@@ -17,7 +18,7 @@ const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-f
 
 export function ollamaUnreachableMessage(model) {
   if (process.env.VERCEL) {
-    return `Local Ollama models only work when RoroGPT runs on your own computer (npm start) with Ollama installed. The hosted site cannot reach Ollama on your PC. Your message was NOT sent to any cloud provider — pick a Groq, Gemini or Cerebras model instead.`;
+    return `Local Ollama models only work when RoroGPT runs on your own computer (npm start) with Ollama installed. The hosted site cannot reach Ollama on your PC. Your message was NOT sent to any cloud provider — pick a Groq or Gemini model instead.`;
   }
   const base = (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
   return `Could not reach local Ollama at ${base}. Make sure Ollama is running and the model is installed (ollama pull ${model}). Your message was NOT sent to any cloud provider.`;
@@ -179,14 +180,20 @@ export default async function handler(req, res) {
     rawApiKey.startsWith("sk-or-")
   ) {
     return res.status(400).json({
-      error: "OpenRouter is not supported. RoroGPT enforces a strict free-only policy with zero paid credits and zero purchases. Please select Groq, Google Gemini, Cerebras, or Local Ollama."
+      error: "OpenRouter is not supported. RoroGPT enforces a strict free-only policy with zero paid credits and zero purchases. Please select Groq, Google Gemini, or Local Ollama."
     });
+  }
+
+  // 1b. Providers retired from the free-only policy (e.g. Cerebras now requires a payment card)
+  const retiredByModel = /^cerebras\//.test(rawModel) || ["gpt-oss-120b", "qwen-3.8-27b", "llama3.1-70b", "llama3.1-8b", "qwen3.8-27b"].includes(rawModel);
+  if (RETIRED_PROVIDERS[requestedProvider] || reqHeaderProvider === "cerebras" || rawApiKey.startsWith("csk-") || (!requestedProvider && retiredByModel)) {
+    return res.status(400).json({ error: RETIRED_PROVIDERS.cerebras });
   }
 
   // 2. Reject Arbitrary Browser-Supplied Endpoints
   if (customEndpoint && typeof customEndpoint === "string" && customEndpoint.trim()) {
     return res.status(400).json({
-      error: "Arbitrary custom endpoints are not permitted. Only server-configured endpoints for Groq, Gemini, Cerebras, and Local Ollama are supported."
+      error: "Arbitrary custom endpoints are not permitted. Only server-configured endpoints for Groq, Gemini, and Local Ollama are supported."
     });
   }
 
@@ -220,7 +227,7 @@ export default async function handler(req, res) {
     modelEntry = getModelById(rawModel);
     if (!modelEntry) {
       return res.status(400).json({
-        error: `Model '${rawModel}' is not recognized in the free-only catalog. Please select an eligible model from Groq, Gemini, Cerebras, or Local Ollama.`
+        error: `Model '${rawModel}' is not recognized in the free-only catalog. Please select an eligible model from Groq, Gemini, or Local Ollama.`
       });
     }
 
@@ -242,9 +249,8 @@ export default async function handler(req, res) {
     if (rawApiKey) {
       // Validate key prefix against provider to prevent cross-provider key leakage
       if (
-        (resolvedProvider === "groq" && (rawApiKey.startsWith("AIza") || rawApiKey.startsWith("csk-"))) ||
-        (resolvedProvider === "gemini" && (rawApiKey.startsWith("gsk_") || rawApiKey.startsWith("csk-"))) ||
-        (resolvedProvider === "cerebras" && (rawApiKey.startsWith("gsk_") || rawApiKey.startsWith("AIza")))
+        (resolvedProvider === "groq" && rawApiKey.startsWith("AIza")) ||
+        (resolvedProvider === "gemini" && rawApiKey.startsWith("gsk_"))
       ) {
         return res.status(400).json({
           error: `The provided API key does not match provider '${resolvedProvider}'. Please provide a valid key for ${providerConfig.name}.`
@@ -290,8 +296,6 @@ export default async function handler(req, res) {
   // 5. Target Model and Upstream Headers
   let targetModel = resolvedProvider === "ollama"
     ? modelEntry.id.replace(/^ollama\//, "")
-    : resolvedProvider === "cerebras"
-    ? modelEntry.id.replace(/^cerebras\//, "")
     : modelEntry.id;
 
   const upstreamHeaders = {

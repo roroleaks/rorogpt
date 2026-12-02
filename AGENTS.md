@@ -36,5 +36,5 @@ This document outlines the required workflows and quality gates for every change
 
 ## 4. Dependencies & Core Architectural Constraints
 - **Do NOT touch `package.json` or `package-lock.json`**: Current dependency pins must remain untouched.
-- **Strict Free-Only Policy**: RoroGPT only supports free, developer-tier, or local offline AI models (Groq, Google AI Studio Gemini, Cerebras Cloud, Local Ollama). OpenRouter and paid-credit providers are strictly forbidden.
+- **Strict Free-Only Policy**: RoroGPT only supports free, developer-tier, or local offline AI models (Groq, Google AI Studio Gemini, Local Ollama). OpenRouter, Cerebras Cloud (requires a payment card at sign-up) and paid-credit providers are strictly forbidden.
 - **Environment Keys**: Server-side API credentials live exclusively in `.env` and must never be committed to tracked repository files or exposed client-side.
