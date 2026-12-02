@@ -5247,6 +5247,14 @@ async function runTests() {
       assert(!cleaned.includes("org_01k") && !cleaned.includes("https://") && !/Dev Tier/i.test(cleaned), "Audit 23.5: Groq org ID, billing URL and upsell text stripped from user-facing errors");
       assert(cleaned.includes("tokens per day"), "Audit 23.5: Useful rate-limit detail is preserved");
 
+      // 23.5b Real Groq 413 (per-minute token cap) explained plainly, no org ID, no unavailable-model tip
+      setChatFetchAdapter(async () => new Response(JSON.stringify({ error: { message: "Request too large for model `qwen/qwen3.8-27b` in organization `org_01kxbjdfw0f0pbbwys5tp8m952` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Requested 14025, please reduce your message size and try again. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing" } }), { status: 413, headers: { "content-type": "application/json" } }));
+      const big = mk({ model: "qwen/qwen3.8-27b", messages: [{ role: "user", content: "long document" }] });
+      await chatH(big.req, big.res);
+      const bigErr = big.res.getData()?.error || "";
+      assert(big.res.getStatus() === 413 && bigErr.includes("14,025 tokens") && bigErr.includes("7,000 tokens per minute"), "Audit 23.5b: 413 token-cap error states requested vs allowed tokens");
+      assert(!bigErr.includes("org_") && !bigErr.includes("Gemini 2.0 Flash"), "Audit 23.5b: No org ID leak and no tip pointing to a model that may be unavailable");
+
       // 23.6 Context fitting for small-context models (ALLaM 4K)
       assert(parseContextTokens("4K") === 4096 && parseContextTokens("1M") === 1000000 && parseContextTokens("Local") === null, "Audit 23.6: Context labels parsed (4K, 1M, Local)");
       const longHistory = [{ role: "system", content: "sys" }];

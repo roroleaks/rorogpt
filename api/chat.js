@@ -505,7 +505,14 @@ export default async function handler(req, res) {
             if (!cleanRateLimitMsg.toLowerCase().includes("rate limit") && !cleanRateLimitMsg.toLowerCase().includes("too large")) {
               cleanRateLimitMsg = `Rate or token limit reached on ${providerConfig.name} developer free tier. ${cleanRateLimitMsg}`;
             }
-            errorMsg = `${cleanRateLimitMsg} (Tip: Please wait a few seconds and try again, or switch to GPT OSS 120B, Gemini 2.0 Flash, or Local Ollama.)`.trim();
+            const sizeMatch = /Limit\s+(\d+),\s*Requested\s+(\d+)/i.exec(errorMsg);
+            const isTooLarge = upstreamRes.status === 413 || /too large|reduce your message size/i.test(errorMsg);
+            if (isTooLarge && sizeMatch) {
+              // Free tiers cap tokens per MINUTE far below the model's context window: explain in plain terms.
+              errorMsg = `This request is about ${Number(sizeMatch[2]).toLocaleString("en-US")} tokens, but the ${providerConfig.name} free tier allows ${Number(sizeMatch[1]).toLocaleString("en-US")} tokens per minute for ${modelEntry.name}. Shorten the message or attached document, start a new chat, or use a model with a larger free allowance (e.g. Gemini with your own free key).`;
+            } else {
+              errorMsg = `${cleanRateLimitMsg} (Tip: wait a moment and retry, shorten the message, or choose another model.)`.trim();
+            }
           }
 
           if (resolvedProvider === "ollama" && upstreamRes.status === 404) {
