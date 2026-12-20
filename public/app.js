@@ -5065,6 +5065,36 @@ function initEvents() {
     });
   });
 
+  // App QR Code "Copy Link" button (inline feedback, no routine toast spam)
+  const copyAppLinkBtn = document.getElementById("copyAppLinkBtn");
+  if (copyAppLinkBtn) {
+    copyAppLinkBtn.addEventListener("click", async () => {
+      const appUrl = copyAppLinkBtn.getAttribute("data-url") || "https://www.rorogpt.uk/";
+      const labelSpan = copyAppLinkBtn.querySelector("span") || copyAppLinkBtn;
+      const originalText = labelSpan.textContent;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(appUrl);
+        } else {
+          const tempInput = document.createElement("input");
+          tempInput.value = appUrl;
+          document.body.appendChild(tempInput);
+          tempInput.select();
+          document.execCommand("copy");
+          document.body.removeChild(tempInput);
+        }
+        labelSpan.textContent = "Copied ✓";
+        copyAppLinkBtn.classList.add("copied");
+        setTimeout(() => {
+          labelSpan.textContent = originalText;
+          copyAppLinkBtn.classList.remove("copied");
+        }, 1800);
+      } catch {
+        showToast("Could not copy link. Share https://www.rorogpt.uk/ manually.", "error", { dedupeKey: "copy-app-link-err" });
+      }
+    });
+  }
+
   // Model pill dropdown toggle
   DOM.modelPillBtn.addEventListener("click", (e) => {
     e.stopPropagation();

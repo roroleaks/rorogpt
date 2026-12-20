@@ -64,6 +64,7 @@ async function runTests() {
     "public/logo.jpg",
     "public/creator.jpg",
     "public/favicon.svg",
+    "public/qr-code.svg",
     "api/_security.js",
     "api/chat.js",
     "api/models.js",
@@ -153,6 +154,14 @@ async function runTests() {
   assert(htmlContent.includes('rel="manifest"'), "Web app manifest link exists in index.html for mobile/desktop PWA");
   assert(htmlContent.includes('property="og:image"'), "OpenGraph image tag exists in index.html for URL sharing previews");
   assert(htmlContent.includes('name="twitter:image"'), "Twitter Card image tag exists in index.html for URL sharing previews");
+  assert(htmlContent.includes('id="welcomeQrCard"'), "Firstpage QR code card (#welcomeQrCard) is present in index.html");
+  assert(htmlContent.includes('id="welcomeQrImg"') && htmlContent.includes('src="/qr-code.svg"'), "Firstpage QR code image references /qr-code.svg");
+  assert(htmlContent.includes('id="copyAppLinkBtn"'), "Firstpage QR card includes Copy Link button");
+  assert(htmlContent.includes('id="downloadAppQrBtn"'), "Firstpage QR card includes Download QR action");
+  const qrSvgContent = fs.readFileSync(path.join(__dirname, "public/qr-code.svg"), "utf8");
+  assert(qrSvgContent.includes("<svg") && qrSvgContent.includes("rorogpt.uk"), "public/qr-code.svg is a valid SVG encoding rorogpt.uk");
+  const cssContentForQr = fs.readFileSync(path.join(__dirname, "public/style.css"), "utf8");
+  assert(cssContentForQr.includes(".welcome-qr-card") && cssContentForQr.includes(".welcome-qr-img"), "Desktop & mobile styles for welcome QR card exist in style.css");
 
   // TEST SUITE 3: HTTP Server & Strict Free Models Validation
   console.log("\n--- 3. HTTP Server & Strict Free Models Verification ---");
@@ -169,10 +178,13 @@ async function runTests() {
   const baseUrl = `http://127.0.0.1:${serverPort}`;
   spawnedServer = server;
 
-  // Test 3.1: Index HTML
+  // Test 3.1: Index HTML & QR Code SVG
   try {
     const res = await fetch(`${baseUrl}/`);
     assert(res.status === 200, "GET / returns HTTP 200");
+    const qrRes = await fetch(`${baseUrl}/qr-code.svg`);
+    assert(qrRes.status === 200, "GET /qr-code.svg returns HTTP 200");
+    assert((qrRes.headers.get("content-type") || "").includes("image/svg+xml"), "GET /qr-code.svg serves image/svg+xml MIME type");
   } catch (err) {
     assert(false, `GET / connection failed: ${err.message}`);
   }
