@@ -238,6 +238,25 @@
       <div class="chat-viewport" id="chatViewport">
         <!-- Welcome Screen (shown when conversation is empty) -->
         <div class="welcome-screen" id="welcomeScreen">
+          <!-- App QR Code Card (Top-Right on Desktop & Mobile) -->
+          <div class="welcome-qr-card" id="welcomeQrCard">
+            <div class="welcome-qr-frame">
+              <img src="/qr-code.svg" alt="QR Code to open RoroGPT (https://www.rorogpt.uk/)" class="welcome-qr-img" id="welcomeQrImg" width="92" height="92">
+            </div>
+            <div class="welcome-qr-info">
+              <div class="welcome-qr-title">rorogpt.uk</div>
+              <div class="welcome-qr-subtitle">Scan to open</div>
+              <div class="welcome-qr-actions">
+                <button type="button" class="welcome-qr-btn" id="copyAppLinkBtn" data-url="https://www.rorogpt.uk/" title="Copy app link">
+                  <span>Copy</span>
+                </button>
+                <a href="/qr-code.svg" download="rorogpt-qr.svg" class="welcome-qr-btn welcome-qr-btn-secondary" id="downloadAppQrBtn" title="Download QR code SVG">
+                  <span>Save</span>
+                </a>
+              </div>
+            </div>
+          </div>
+
           <div class="welcome-hero">
             <h1 class="welcome-title">
               <span class="chat-dialog-icon-wrapper">
@@ -280,25 +299,6 @@
               <div class="card-title">Brainstorm Startups</div>
               <div class="card-desc">Fresh, viable indie hacker ideas with monetization plans.</div>
             </button>
-          </div>
-
-          <!-- App QR Code Card (Desktop & Mobile) -->
-          <div class="welcome-qr-card" id="welcomeQrCard">
-            <div class="welcome-qr-frame">
-              <img src="/qr-code.svg" alt="QR Code to open RoroGPT (https://www.rorogpt.uk/)" class="welcome-qr-img" id="welcomeQrImg" width="108" height="108">
-            </div>
-            <div class="welcome-qr-info">
-              <div class="welcome-qr-title">Scan to Open RoroGPT</div>
-              <div class="welcome-qr-subtitle">Point your phone camera to launch or share <strong>rorogpt.uk</strong> instantly.</div>
-              <div class="welcome-qr-actions">
-                <button type="button" class="welcome-qr-btn" id="copyAppLinkBtn" data-url="https://www.rorogpt.uk/">
-                  <span>Copy Link</span>
-                </button>
-                <a href="/qr-code.svg" download="rorogpt-qr.svg" class="welcome-qr-btn welcome-qr-btn-secondary" id="downloadAppQrBtn">
-                  <span>Download QR</span>
-                </a>
-              </div>
-            </div>
           </div>
         </div>
 

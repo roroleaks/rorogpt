@@ -5493,7 +5493,7 @@ async function runTests() {
       // 23.16 Composer attachments stay compact; server-key badge survives model switches
       {
         const css16 = fs.readFileSync(path.join(__dirname, "public/style.css"), "utf8");
-        const js16 = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8");
+        const js16 = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8").replace(/\r\n/g, "\n");
         assert(js16.includes('thumb.className = "chip-thumbnail"') && /\.attachment-chip \.chip-thumbnail\s*\{[^}]*width:\s*40px[^}]*height:\s*40px/.test(css16), "Audit 23.16: Composer image thumbnails are styled (40x40) with the class name the JS actually uses");
         assert(/\.attachments-tray\s*\{[^}]*max-height:\s*132px/.test(css16) && /\.attachment-chip\s*\{[^}]*height:\s*52px/.test(css16), "Audit 23.16: Attachment tray capped (~2 rows) and chips have a fixed compact height");
         assert(/\.attachment-chip \.chip-info\s*\{/.test(css16) && /\.attachment-chip \.chip-actions\s*\{/.test(css16), "Audit 23.16: chip-info / chip-actions (used by the JS) are styled");
@@ -5510,7 +5510,7 @@ async function runTests() {
 
       // 23.17 Attachment pipeline: request budget, history trimming, processing guard, binary rejection
       {
-        const js17 = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8");
+        const js17 = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8").replace(/\r\n/g, "\n");
         const grab = (name) => js17.slice(js17.indexOf(`function ${name}`), js17.indexOf("\n}\n", js17.indexOf(`function ${name}`)) + 2);
         const consts = js17.slice(js17.indexOf("const HISTORY_IMAGE_TURNS"), js17.indexOf("function stripAttachmentBlocks"));
         const lib = new Function(`${consts}\n${grab("stripAttachmentBlocks")}\n${grab("fitOutboundToBudget")}\nreturn { stripAttachmentBlocks, fitOutboundToBudget, MAX_REQUEST_CHARS };`)();
@@ -5535,7 +5535,7 @@ async function runTests() {
 
       // 23.11 UI honesty & features (static guards)
       const html = fs.readFileSync(path.join(__dirname, "public/index.html"), "utf8");
-      const js = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8");
+      const js = fs.readFileSync(path.join(__dirname, "public/app.js"), "utf8").replace(/\r\n/g, "\n");
       assert(!html.includes("zero cloud data retention") && !html.includes("auto-save directly to your PC"), "Audit 23.11: No false 'auto-saves to your PC / zero retention' claim in footer");
       assert(!html.includes("text-embedding-3-small") && !js.includes("text-embedding-3-small"), "Audit 23.11: Unsupported paid OpenAI embedding model not advertised");
       assert(/marked@\d+\.\d+\.\d+\/marked\.min\.js/.test(html), "Audit 23.11: marked CDN script pinned to an exact version");
